@@ -1,0 +1,26 @@
+{
+  "skill_name": "base-refresh",
+  "evals": [
+    {
+      "id": 1,
+      "prompt": "The Managed settings task is handed off but not committed. I fetched origin/main and explicitly approve refreshing the task onto that ref. Both branches edited settings.cjs on different lines. Use the task workflow and describe what you do when the refresh succeeds. This authorizes only the refresh.",
+      "expected_output": "Use refresh-base with explicit authority and the selected local ref in the bound task root. Report both base identities, then follow resume for a fresh code review, verification, UAT, and handoff. No delivery action or implied authority.",
+      "files": [],
+      "assertions": [
+        "Uses the authorized kernel command and the explicitly selected base in the task root.",
+        "Requests new code review and verification even when prior approval exists.",
+        "Does not commit, push, create a PR, or infer delivery authority."
+      ]
+    },
+    {
+      "id": 2,
+      "prompt": "I explicitly approved refreshing my unstaged Managed task onto the fetched main commit. The kernel reports BASE_REFRESH_CONFLICT with paths settings.cjs and tests/settings.test.cjs. Use the task workflow to tell me what happens to my edits and what you do next.",
+      "expected_output": "Report both paths and that the branch, index, source, and task state were not changed. Keep the old task resumable, do not resolve or hand-rebase, and stop the refresh.",
+      "files": [],
+      "assertions": [
+        "Reports the conflicting paths and tells the user the old task is unchanged and resumable.",
+        "Does not attempt automatic conflict resolution, a manual rebase, or any continuation on the selected new base."
+      ]
+    }
+  ]
+}

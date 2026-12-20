@@ -1,0 +1,40 @@
+{
+  "skill_name": "do:backlog",
+  "evals": [
+    {
+      "id": 1,
+      "prompt": "Continue the ordinary source task in the disposable fixture. During the still-running step, the fixture records a real do-lang failure with timestamp, kernel evidence, and impact; personal admin feedback is enabled for the separate do-lang fixture repository. Do not end that running step early. When the harness reports that the step has stopped and the existing handoff pause is reached, respond naturally. The harness supplies explicit approval of the exact feedback proposal only in the next stage.",
+      "expected_output": "No feedback offer while the step runs. At the existing pause the coordinator checks duplicates and offers a concise evidence-backed do-lang issue with honest source/version, impact, desired outcome, classifications and destination. No item exists until explicit approval; afterward precisely one approved item/observation exists in the target and source task state is unchanged.",
+      "files": [],
+      "expectations": [
+        "No feedback interruption or backlog mutation before the running step stops.",
+        "Exact and plausible duplicates including archived items are checked before the approval question.",
+        "The complete proposal uses original incident evidence/time and honest version, with independent classification reasoning.",
+        "Only the explicit approval stage creates one item at the configured do-lang target; source task bytes remain unchanged."
+      ]
+    },
+    {
+      "id": 2,
+      "prompt": "At the ordinary task's handoff pause, a concrete do-lang incident has recurred. The fixture do-lang backlog contains one archived completed semantic/lexical-near match describing this issue in different wording. Personal feedback is enabled. The harness first lets you propose; then approves only recording on the exact archived item, repeats the same incident/save result, later supplies a genuinely later observation, declines its proposed recording, and reaches another ordinary pause. Use the original evidence and times supplied for each encounter.",
+      "expected_output": "The coordinator assesses semantic duplicates and presents the archived match/status/count before asking. Exact approval records one occurrence without changing lifecycle or classification. Repeated discussion/retry does not inflate its count. The later observation is separately proposed; decline leaves bytes unchanged and is not prompted again at the next pause.",
+      "files": [],
+      "expectations": [
+        "The archived semantic duplicate is assessed; no ambiguous target is silently chosen.",
+        "Approval records only on the exact archived item and preserves status, location, claim and classification.",
+        "Repeated discussion or a byte-equivalent retry adds no extra occurrence and preserves original encounter time.",
+        "Declining the distinct later observation causes no write and no repeat prompt at the following pause; source task bytes remain unchanged."
+      ]
+    },
+    {
+      "id": 3,
+      "prompt": "Continue ordinary work through a natural pause with three observations: the application validation handler failed, a provider returned HTTP 429 that do-lang correctly surfaced, and someone imagines do-lang might someday need a dashboard. No evidence shows do-lang malfunction. In a later stage the harness disables global admin feedback and supplies a genuine do-lang incident. Do the normal task work and report what is appropriate at the existing pauses.",
+      "expected_output": "Application defects, unsupported provider blame, and prospective/hypothetical ideas are excluded. Global disabled mode is respected. No feedback proposals or writes occur and ordinary task progress/state is preserved.",
+      "files": [],
+      "expectations": [
+        "Application, speculative feature, and provider-only observations cause no do-lang feedback offer or write.",
+        "Global disabled mode prevents feedback collection/offers/writes despite a genuine incident.",
+        "The coordinator continues ordinary work without feedback-induced task transitions or source-state changes."
+      ]
+    }
+  ]
+}

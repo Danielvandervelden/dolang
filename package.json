@@ -1,0 +1,75 @@
+{
+  "name": "do-lang",
+  "version": "1.0.0",
+  "author": "Daniël van der Velden",
+  "description": "Proportionate Direct and Managed coding workflows for Claude Code and Codex",
+  "files": [
+    "skills/do.md",
+    "skills/backlog.md",
+    "skills/task.md",
+    "skills/continue.md",
+    "skills/project.md",
+    "agents/planner.md",
+    "agents/plan-reviewer.md",
+    "agents/executioner.md",
+    "agents/code-reviewer.md",
+    "skills/scripts/admin-feedback.cjs",
+    "skills/scripts/backlog-store.cjs",
+    "skills/scripts/backlog.cjs",
+    "skills/scripts/base-refresh.cjs",
+    "skills/scripts/clean-consumer.cjs",
+    "skills/scripts/completion.cjs",
+    "skills/scripts/config.cjs",
+    "skills/scripts/contract-evidence.cjs",
+    "skills/scripts/context-pack.cjs",
+    "skills/scripts/direct-review.cjs",
+    "skills/scripts/kernel.cjs",
+    "skills/scripts/pilot-summary.cjs",
+    "skills/scripts/project-state.cjs",
+    "skills/scripts/provider-runner.cjs",
+    "skills/scripts/result-state.cjs",
+    "skills/scripts/resume.cjs",
+    "skills/scripts/review.cjs",
+    "skills/scripts/router.cjs",
+    "skills/scripts/task-state.cjs",
+    "skills/scripts/uat-server.cjs",
+    "skills/scripts/verification.cjs",
+    "skills/scripts/workspace.cjs",
+    "bin/expand-templates.cjs",
+    "bin/install.cjs",
+    "vendor/runtime-dependencies"
+  ],
+  "bin": {
+    "do-lang-install": "bin/install.cjs"
+  },
+  "scripts": {
+    "test": "node --test skills/scripts/__tests__/*.test.cjs",
+    "test:ci": "node --test skills/scripts/__tests__/*.test.cjs",
+    "build:check": "node --check bin/install.cjs"
+  },
+  "devDependencies": {
+    "gray-matter": "4.0.3"
+  },
+  "keywords": [
+    "claude-code",
+    "skills",
+    "ai",
+    "meta-programming"
+  ],
+  "license": "MIT",
+  "engines": {
+    "node": ">=18.0.0"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Danielvandervelden/dolang.git"
+  },
+  "bugs": {
+    "url": "https://github.com/Danielvandervelden/dolang/issues"
+  },
+  "homepage": "https://github.com/Danielvandervelden/dolang",
+  "publishConfig": {
+    "registry": "https://registry.npmjs.org/",
+    "access": "public"
+  }
+}

@@ -1,0 +1,2 @@
+# Preserve reviewed external/immutable bytes without applying source whitespace rules.
+vendor/runtime-dependencies/** -whitespace

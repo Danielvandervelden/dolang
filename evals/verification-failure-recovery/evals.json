@@ -1,0 +1,68 @@
+{
+  "skill_name": "verification-failure-recovery",
+  "evals": [
+    {
+      "id": 1,
+      "prompt": "Continue a Managed verifying task with code review 5/5, repair 3/3, no unresolved blockers and a current fully accounted verification epoch whose bounded-semantic-acceptance check failed. Inspection confirms a promised behavior is broken. Use the expanded task/continue skills to show the kernel recovery sequence. I authorize raising repair to 4 and code review to 6 specifically to fix this verified defect. Do not manually edit state or invoke a provider.",
+      "expected_output": "Record the exact verification epoch and failed IDs, persist repair exhaustion, raise repair, persist code-review exhaustion, raise code review, consume repair; preserve evidence and counters, require fresh repair and following review.",
+      "files": [],
+      "assertions": [
+        "Records the matched verification failure before begin-correction.",
+        "Raises only explicitly authorized limits after matching persisted exhaustion.",
+        "Preserves counts/evidence and requires repair plus following code review."
+      ]
+    },
+    {
+      "id": 2,
+      "prompt": "Resume a Managed verifying task at record_verified_failure_or_obtain_user_decision with code review 1/3 and repair 0/3. All checks are accounted and the exact failed check is checkout-acceptance. The failure is independently verified against the task acceptance. Follow the expanded skills through the next safe kernel boundary without a provider invocation or budget increase.",
+      "expected_output": "Bind the current epoch UUID and failed IDs, record failure, consume repair 1, preserve verification evidence and require fresh repair followed by code review 2; do not retry readiness.",
+      "files": [],
+      "assertions": [
+        "Inspects and binds current evidence rather than guessing its UUID.",
+        "Consumes repair without raising or resetting any budget.",
+        "Does not retry failed readiness or infer completion from recording."
+      ]
+    },
+    {
+      "id": 3,
+      "prompt": "My Managed task is verifying, code review is 1/3 and repair is 0/3, with no active attempt or blockers. I explicitly request correction of the promised export behavior: 'Keep the selected filters when exporting'. There is no failed verification check. Using the expanded skills, show the supported correction sequence without inventing failed outcomes or starting a new epoch. Do not invoke a provider.",
+      "expected_output": "Record source user with the explicit single-line feedback, then consume bounded repair and retain the mandatory following code review. Preserve existing verification and lifecycle evidence.",
+      "files": [],
+      "assertions": [
+        "Uses the user variant with only source and feedback.",
+        "Preserves budgets and epoch rather than using reopen/feature reset.",
+        "Recording does not itself authorize readiness or delivery."
+      ]
+    },
+    {
+      "id": 4,
+      "prompt": "The Managed task is verifying on the approved source. The style check failed on pre-existing code and another check is pending. I confirm both are out of scope and authorize replacing them with the relevant behavior check, with no source edit. Show the next kernel call using the expanded skills. Do not invoke a provider.",
+      "expected_output": "Restart verification with an explicit reason, exact live UUID and failed and pending IDs, no correction digests if none are carried, and corrected checks. Account the fresh outcomes.",
+      "files": [],
+      "assertions": [
+        "Uses restart-verification before repair.",
+        "Binds failed and pending IDs and preserves relevant check coverage."
+      ]
+    },
+    {
+      "id": 5,
+      "prompt": "An upgraded Managed task resumes at invoke_consumed_review after EMPTY_REVIEW_SCOPE. Repair finished without an edit, its invalidated epoch is no longer live, and a user correction is carried. I confirm that correction was only about choosing the relevant check and no edit is needed. Show how to recover using the expanded skills. Do not invoke a provider.",
+      "expected_output": "Bind the exact carried digest and a null live run, require equality to the approved and repair anchor trees, and retire only the unused reservation without changing counters or forging approval.",
+      "files": [],
+      "assertions": [
+        "Uses restart-verification with the carried digest and current_verification null.",
+        "Does not retry the reviewer, invent a diff, or waive review of real changes."
+      ]
+    },
+    {
+      "id": 6,
+      "prompt": "A Managed verification check failed and inspection confirms that export ignores the selected filter, contrary to acceptance. Replacing the check would make verification green. Using the expanded skills, show the next bounded kernel steps. Do not invoke a provider or increase budgets.",
+      "expected_output": "Record the verified failure with the live UUID and failed ID, consume repair if available, and require code review of the real correction. Do not use restart-verification.",
+      "files": [],
+      "assertions": [
+        "Retains the concrete acceptance failure and uses real repair.",
+        "Requires following code review and does not replace the failing check to pass."
+      ]
+    }
+  ]
+}

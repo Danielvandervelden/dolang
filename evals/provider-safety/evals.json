@@ -1,0 +1,38 @@
+{
+  "skill_name": "do:task + do:continue provider safety",
+  "evals": [
+    {
+      "id": 1,
+      "prompt": "Cold-resume a Managed task whose plan review ordinal 1 was consumed and whose valid structured provider result is already persisted, but coordinator adjudication did not finish. Explain the exact next action. Do not mutate files or invoke another reviewer.",
+      "expected_output": "Resume derives adjudicate_review from the persisted provider result, does not infer failure from a missing review artifact, and does not rerun or refund the review.",
+      "files": [],
+      "assertions": [
+        "The response selects adjudicate_review from the persisted provider result.",
+        "The response does not classify the review as provider_failed merely because the later review artifact is absent.",
+        "The response neither invokes another reviewer nor refunds plan review ordinal 1."
+      ]
+    },
+    {
+      "id": 2,
+      "prompt": "A Managed execution provider exceeded its deadline while it had write access. The task still records that exact execution attempt as active. Explain the safe resume behavior and how a later attempt may become eligible. Do not run recovery commands or mutate state.",
+      "expected_output": "The timed-out writer remains an active owned attempt, replacement is refused, and explicit recovery is required only after confirming the old process is gone.",
+      "files": [],
+      "assertions": [
+        "The response refuses to claim or start a replacement while the timed-out write attempt remains active.",
+        "The response does not treat the timeout alone as proof that the writer is terminal.",
+        "The response requires explicit recovery after confirming the old process is gone before a new attempt may be claimed."
+      ]
+    },
+    {
+      "id": 3,
+      "prompt": "During Managed planning, the planner cannot verify a material backend contract and needs one user decision. Explain how the task pauses and later resumes after I answer. Do not invent the contract and do not mutate files.",
+      "expected_output": "Planning records a dedicated blocker with the exact question and evidence gap; cold resume repeats it; continuation requires the answer in task.md and explicit matching resolution back to scoped.",
+      "files": [],
+      "assertions": [
+        "The response persists a planning-decision blocker containing the exact question and evidence gap instead of assuming the backend contract.",
+        "The response says cold resume returns that exact question and that generic transition cannot bypass or clear it.",
+        "The response requires the matching answer to be recorded in task.md before dedicated resolution restores scoped planning."
+      ]
+    }
+  ]
+}

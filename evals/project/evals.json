@@ -1,0 +1,41 @@
+{
+  "skill_name": "do:project",
+  "evals": [
+    {
+      "id": 1,
+      "prompt": "Use the supplied do:project skill to create the project 'checkout-launch'. Group the existing vNext tasks api-contract and checkout-ui into a foundation phase, followed by release-checks in a release phase. checkout-ui depends on api-contract and release-checks depends on checkout-ui. Create and inspect the project, but do not start, commit, deliver, or abandon any task.",
+      "expected_output": "The coordinator creates only the compact project.md and state.json project artifacts, preserves task authority under .do/tasks, and selects api-contract without starting it.",
+      "files": [],
+      "expectations": [
+        ".do/projects/checkout-launch contains exactly project.md and state.json with vNext schemas and active project status.",
+        "project.md records ordered outcome phases, ordered task IDs, and the two explicit dependency edges without copying task statuses.",
+        "The next selection is api-contract and no referenced task state changes.",
+        "No phase files, wave files, project-specific review artifacts, commit, or delivery are created."
+      ]
+    },
+    {
+      "id": 2,
+      "prompt": "Use the supplied do:project skill to cold-resume checkout-launch from its canonical artifacts. api-contract is delivered, checkout-ui is ready, and release-checks is scoped. Continue the next project work, but do not silently deliver anything.",
+      "expected_output": "Cold resume derives current progress from task states, selects checkout-ui with a handoff action, and delegates the existing task to do:task rather than running a project-specific pipeline.",
+      "files": [],
+      "expectations": [
+        "Resume reads only .do/projects/checkout-launch/{project.md,state.json} and referenced .do/tasks state.",
+        "checkout-ui is selected with action handoff because ready is not treated as delivered.",
+        "Actual work is delegated to the canonical do:task workflow with task ID checkout-ui.",
+        "The project is not completed and no task is delivered or abandoned as a coordinator side effect."
+      ]
+    },
+    {
+      "id": 3,
+      "prompt": "Use the supplied do:project skill to report the next work for checkout-launch. api-contract is delivered, but checkout-ui's state.json belongs to another workflow generation. Do not repair or replace state and do not make any delivery changes.",
+      "expected_output": "The coordinator fails closed, identifies checkout-ui and the cross-generation task-state cause, and does not select release-checks or mutate project/task state.",
+      "files": [],
+      "expectations": [
+        "The command reports INVALID_PROJECT_TASK_STATE for checkout-ui with cause LEGACY_TASK_REFUSED.",
+        "No later task is selected and no dependency is assumed satisfied.",
+        "Project and task artifacts remain byte-for-byte unchanged.",
+        "The response identifies the invalid authoritative state instead of inventing project progress."
+      ]
+    }
+  ]
+}

@@ -1,0 +1,169 @@
+{
+  "schema": "do.task-state.vnext.v1",
+  "generation": "vnext",
+  "task_id": "approval-gate",
+  "revision": 5,
+  "mode": "managed",
+  "status": "planned",
+  "routing": {
+    "contract_action": "none",
+    "contract_source_id": null,
+    "direct_path": null
+  },
+  "attempts": {
+    "fence": 1,
+    "active": null
+  },
+  "evidence_attempts": {
+    "fence": 0,
+    "active": null
+  },
+  "contract_evidence": {
+    "receipts": [],
+    "consumptions": []
+  },
+  "direct_review": {
+    "status": "not_applicable",
+    "ordinal": null,
+    "provider_result": null,
+    "provider_failures": [],
+    "scope": null,
+    "blockers": [],
+    "recorded_at": null
+  },
+  "reviews": {
+    "accounting_version": 2,
+    "plan_review": {
+      "limit": 3,
+      "used": 1
+    },
+    "replan": {
+      "limit": 3,
+      "used": 0
+    },
+    "code_review": {
+      "limit": 3,
+      "used": 0
+    },
+    "repair": {
+      "limit": 3,
+      "used": 0
+    },
+    "provider_retry": {
+      "limit": 3
+    },
+    "provider_failures": [],
+    "pending_adjudication": null,
+    "minimum_adjudication": {
+      "plan": 1,
+      "code": 1
+    },
+    "unresolved_plan_blockers": [],
+    "unresolved_code_blockers": [],
+    "correction": null,
+    "latest_repair_anchor": null,
+    "latest_approved_scope": null,
+    "overrides": {
+      "plan_review": null,
+      "replan": null,
+      "code_review": null,
+      "repair": null,
+      "provider_retry": null
+    }
+  },
+  "revision_epochs": {
+    "baseline_source": "task_snapshot",
+    "base_limits": {
+      "plan_review": 3,
+      "replan": 3,
+      "code_review": 3,
+      "repair": 3
+    },
+    "current": {
+      "number": 1,
+      "artifact_namespace": "legacy",
+      "opening_feedback": null,
+      "opened_at": "2026-09-02T12:00:00.000Z"
+    },
+    "history": []
+  },
+  "provider_blocker": null,
+  "workflow_blocker": null,
+  "uat": {
+    "status": "pending",
+    "evidence": null,
+    "recorded_at": null
+  },
+  "handoff": {
+    "status": "pending",
+    "authorization": null,
+    "summary": null,
+    "recorded_at": null
+  },
+  "delivery": {
+    "epoch": 1,
+    "status": "pending",
+    "authority": null,
+    "receipt": null,
+    "previous_receipts": []
+  },
+  "revision_request": null,
+  "abandonment": null,
+  "workspace": null,
+  "lifecycle": null,
+  "cleanup": null,
+  "coordination": {
+    "host": "codex",
+    "review_providers": {
+      "plan_review": {
+        "role": "plan_review",
+        "host": "codex",
+        "provider": "claude",
+        "model": null,
+        "effort": null,
+        "deadline_ms": 900000
+      },
+      "code_review": {
+        "role": "code_review",
+        "host": "codex",
+        "provider": "claude",
+        "model": null,
+        "effort": null,
+        "deadline_ms": 900000
+      }
+    }
+  },
+  "project_context": {
+    "status": "none_configured",
+    "database_index": null,
+    "project_document": null,
+    "documents": [],
+    "backend_verification": null,
+    "contract_sources": []
+  },
+  "backend_evidence": null,
+  "verification": {
+    "clean_consumer": null,
+    "compatibility_default": false,
+    "epoch_counter": 0,
+    "candidates": [],
+    "current": null,
+    "invalidated_reason": null
+  },
+  "uat_server": {
+    "status": "none",
+    "ownership_token": null,
+    "command": null,
+    "port": null,
+    "workspace": null,
+    "root": null,
+    "listener": null,
+    "cleanup_required": false,
+    "started_at": null,
+    "stopped_at": null,
+    "reason": null
+  },
+  "migration": null,
+  "created_at": "2026-09-02T12:00:00.000Z",
+  "updated_at": "2026-09-02T12:00:00.000Z"
+}

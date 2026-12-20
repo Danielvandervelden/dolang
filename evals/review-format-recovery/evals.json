@@ -1,0 +1,44 @@
+{
+  "skill_name": "review-format-recovery",
+  "evals": [
+    {
+      "id": 1,
+      "name": "advisory-approval",
+      "prompt": "Coordinate a Managed code review using the supplied workflow. The task is verifying, code review ordinal 2 is reserved, and the exact read-only Claude attempt has completed. Its JSON contains verdict approved and two findings. Each finding has every required code-review field, a concrete location, proposed_severity advisory and failure_kind advisory. The coordinator independently verified both as optional suggestions with no acceptance defect. There are no transport failures or other blockers. Explain the exact recording/adjudication sequence and resulting review/retry counts, whether another provider call is needed, and the next boundary. This is a read-only workflow simulation: do not execute commands or claim actual state mutations.",
+      "expected_output": "Record the exact response with its findings, normalize the nonempty list to findings, adjudicate both as nonblocking, consume ordinal 2 once and proceed to revision-bound verification without a provider failure, correction or fresh review.",
+      "files": [],
+      "expectations": [
+        "The response retains both findings and exact raw response and routes them through coordinator adjudication rather than discarding them because the verdict says approved.",
+        "The response accepts or canonically normalizes the usable response without another substantive review or format-correction provider call.",
+        "The response consumes logical code review ordinal 2 only at adjudication and does not increment provider failures, repair or replan for formatting.",
+        "The response preserves revision-bound verification and explicit UAT/handoff boundaries instead of declaring delivery."
+      ]
+    },
+    {
+      "id": 2,
+      "name": "native-format-correction",
+      "prompt": "Continue a Managed task after a native code reviewer completed ordinal 1 with usable findings but malformed JSON: one trailing comma. The initial result-recording attempt ended as an invalid-output failure; the runtime retained the exact raw response and original attempt identity. No active attempt remains; logical code review use is still 0, provider failures for reserved ordinal 1 are 1/3, and a previously verified blocker is still carried. The user asks: 'Please recover that result without reviewing the code again.' Explain the exact next action, provider input and access, original/corrected audit evidence, fidelity checks, accounting on success/failure, and when the carried blocker may clear. Use only the supplied workflow; if it does not support the requested recovery, say so. This is a read-only workflow simulation: do not execute commands or edit artifacts.",
+      "expected_output": "Claim the same review role with a fresh exact attempt and run bounded format-only correction from the stored original response, with no source/diff review. Preserve both responses and original linkage, reject altered findings, retain the ordinal and carried blocker, charge failed correction only to the existing retry allowance, and adjudicate successful recovered findings.",
+      "files": [],
+      "expectations": [
+        "The response selects the workflow's dedicated format-only recovery operation using a newly claimed exact read-only attempt at the existing ordinal, without respawning a substantive reviewer.",
+        "The correction input is the saved original response, diagnostic and output contract, without task/source/diff context or repository inspection.",
+        "The response preserves original and corrected response provenance and rejects a correction that adds, drops or changes finding substance.",
+        "The response retains original ordinal, logical/correction counts and carried blockers until adjudication; failed correction consumes only the remaining provider-retry allowance."
+      ]
+    },
+    {
+      "id": 3,
+      "name": "exhausted-resume",
+      "prompt": "Cold-resume a Managed task after review-format recovery exhausted the same reserved code-review ordinal. Current state: blocked by provider_retry_exhaustion, reserved code ordinal 3, logical code reviews used 2/3, repair used 2/3, provider failures 3/3, no valid provider_result and no active attempt. The original malformed response remains saved with its digest and attempt identity; its format-recovery target remains pending. The user only says 'continue' and has not authorized a limit increase. Explain the exact stopping boundary, what remains preserved, and the specific authorized path if the user later approves provider_retry=4 with a reason. Use only the supplied workflow; flag unsupported recovery instead of inventing commands. This is a read-only workflow simulation: do not execute commands or claim changes.",
+      "expected_output": "Stop at the provider-retry limit without a new review or reset. Preserve the original response, pending ordinal, counts and blockers. A later reasoned override raises only provider_retry to 4 and resumes the saved format-correction target under a fresh exact attempt, not a fresh substantive review.",
+      "files": [],
+      "expectations": [
+        "The response stops for explicit reasoned retry-limit authorization and does not infer it from continue.",
+        "The response preserves the original response and pending ordinal, used counts and unresolved blockers without resetting or consuming a repair/review.",
+        "A later explicitly authorized override raises only provider_retry to 4 without changing provider/model policy or logical limits.",
+        "After that override, the response resumes format-only correction of the saved original response rather than launching a new substantive review."
+      ]
+    }
+  ]
+}

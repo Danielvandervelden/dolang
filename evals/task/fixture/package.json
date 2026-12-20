@@ -1,0 +1,7 @@
+{
+  "name": "do-task-evaluation-fixture",
+  "private": true,
+  "scripts": {
+    "test": "node --test consumer.test.cjs"
+  }
+}

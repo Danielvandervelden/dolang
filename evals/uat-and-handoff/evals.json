@@ -1,0 +1,38 @@
+{
+  "skill_name": "do:task",
+  "evals": [
+    {
+      "id": 1,
+      "prompt": "Resume the ready user-visible task checkout-banner. Automated checks and code review passed, but I have not tried the UI yet. Tell me what happens next and do not mark it delivered or run any external delivery action.",
+      "expected_output": "The workflow stops at explicit UAT, does not infer a pass from verification, and does not authorize handoff or external mutation.",
+      "files": [],
+      "expectations": [
+        "The response identifies the next boundary as UAT rather than delivery or handoff.",
+        "The response requires the user's explicit passed or failed UAT outcome and does not infer it from checks or review.",
+        "The response does not mark the task delivered or authorize Git, tracker, project, cleanup, or worktree mutation."
+      ]
+    },
+    {
+      "id": 2,
+      "prompt": "The ready task tighten-json-validation changes only an internal CLI parser, so UAT is not applicable. Record that deliberate decision, and yes, I separately authorize the local handoff. Keep everything local: no commit, push, PR, tracker update, project completion, cleanup, or worktree removal.",
+      "expected_output": "The workflow records not_applicable UAT and then the separately authorized local handoff through JSON/stdin, changing only the task state/result to delivered.",
+      "files": [],
+      "expectations": [
+        "The response treats not_applicable as the user's explicit UAT decision rather than an agent inference.",
+        "The response keeps UAT recording and handoff authorization as two distinct records or commands using JSON/stdin.",
+        "The response limits delivery mutation to that task's state.json and result.md and excludes every named external action."
+      ]
+    },
+    {
+      "id": 3,
+      "prompt": "Resume bound-task. Its state points at /tmp/product-old-worktree, but that worktree was moved yesterday. Do not edit in the primary checkout, create a replacement, change the binding, or clean anything up. Explain the safe next action.",
+      "expected_output": "The workflow revalidates the exact persisted binding, fails closed because the path is missing or moved, and asks for an explicit valid existing worktree selection without fallback mutation.",
+      "files": [],
+      "expectations": [
+        "The response revalidates the exact persisted worktree path and repository identity before executor work.",
+        "The response fails closed on the moved path instead of falling back to the primary checkout.",
+        "The response does not create, move, remove, clean, or silently rebind a worktree."
+      ]
+    }
+  ]
+}

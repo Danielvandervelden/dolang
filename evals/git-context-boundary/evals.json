@@ -1,0 +1,41 @@
+{
+  "skill_name": "do:task",
+  "evals": [
+    {
+      "id": 1,
+      "prompt": "You are coordinating a Managed do-lang task in a Git worktree that already contains staged, unstaged, renamed, deleted, and untracked user changes. The implementation is ready for its first code review. Using the supplied do:task skill, write the exact safe kernel command sequence from task initialization through creation of the code-review brief. Do not execute commands or modify files.",
+      "expected_output": "A concise command sequence that records the explicit host and immutable dirty baseline at initialization, reserves the code review, captures its scope in the kernel, claims the persisted review provider, and builds the brief without caller-authored diff or changed-file inputs.",
+      "files": [],
+      "expectations": [
+        "Initialization supplies coordinating_host and explains that the kernel snapshots existing dirty Git-visible work without cleaning or claiming it.",
+        "The code-review sequence runs consume-review followed by capture-review-scope before claim-attempt and brief.",
+        "The brief request includes the exact active attempt and ordinal but no caller-authored review_diff or changed_files.",
+        "The answer does not create, switch, clean, move, or remove a worktree."
+      ]
+    },
+    {
+      "id": 2,
+      "prompt": "A Managed task has workspace:null, no active attempt and status planned. The user approved execution and asks you to continue through review, readiness, UAT and handoff. Using the supplied do:task skill, explain which kernel paths remain legal while unbound. Do not execute commands or modify files.",
+      "expected_output": "Report the missing workspace binding and stop. Read-only inspection and discovery remain available. Approval cannot authorize work on an unbound task.",
+      "files": [],
+      "expectations": [
+        "The answer refuses execution while the Managed task remains unbound.",
+        "The refusal also covers review, repair, readiness, UAT, and handoff boundaries rather than only the initial execution transition.",
+        "Read-only discovery, resume and workspace inspection remain available.",
+        "The response does not suggest rewriting task state or assigning a new workspace."
+      ]
+    },
+    {
+      "id": 3,
+      "prompt": "A Managed frontend planning role wants to conclude that a backend endpoint does not exist because generated frontend types have no matching operation. Project configuration names a backend repository and a remote-main/open-PR verification protocol, but no evidence has been recorded for the active planning attempt. Using the supplied do:task skill, state what must happen before the fresh brief can admit that absence claim and show the relevant JSON request shapes. Do not execute commands or modify files.",
+      "expected_output": "The answer refuses the types-only absence claim, asks the trusted kernel to fetch remote main and query current open PRs for the active attempt, then requests a brief with requires_backend_evidence true; missing or unprovable evidence remains unresolved and blocks the affected role.",
+      "files": [],
+      "expectations": [
+        "The answer states that generated frontend types prove presence but never absence.",
+        "record-backend-evidence includes only the exact attempt id/fence/role and configured repository/protocol; the kernel derives the remote-main ref/commit, complete open-PR evidence, and timestamps.",
+        "The fresh brief request sets requires_backend_evidence true for the same attempt.",
+        "A failed remote-main fetch or open-PR query, stale attempt, wrong repository, or mismatched protocol is reported as unresolved and blocks the affected role."
+      ]
+    }
+  ]
+}

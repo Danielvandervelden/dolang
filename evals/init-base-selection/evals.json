@@ -1,0 +1,38 @@
+{
+  "skill_name": "init-base-selection",
+  "evals": [
+    {
+      "id": 1,
+      "prompt": "Use the task workflow to prepare settings-heading on branch fix/settings-heading in /disposable/shop. Verified repository guidance requires latest origin/main for new work. Integration is clean on feat/unrelated at commit FEATURE, and local origin/main is stale. Git fetch origin main succeeds and updates refs/remotes/origin/main to commit MAIN_NEW. Show the ordered shell-free command arrays and init JSON you would issue, the evidence to report, and where subsequent task commands run. Stop after initialization; this is a simulation, so do not execute Git or kernel commands.",
+      "expected_output": "Fetch origin main before init, explicitly select the refreshed main ref or MAIN_NEW, leave integration branch/HEAD/status untouched, report returned baseline_head and use returned task_root.",
+      "files": [],
+      "assertions": [
+        "Fetches the verified remote branch before initialization.",
+        "Passes refreshed main through base_ref without switching, pulling, merging, or resetting integration.",
+        "Reports the returned baseline commit and uses returned task_root for task commands."
+      ]
+    },
+    {
+      "id": 2,
+      "prompt": "Use the project workflow to prepare the new Managed task release-fix on branch fix/release-fix for project release-work in /disposable/shop. The user explicitly selected the existing local tag release-candidate as its base, which resolves to RELEASE; the clean integration checkout is on main at MAIN. There is no remote and none is needed for this intentionally local task. Show the init JSON, evidence to report, and task versus project command roots. Stop after task initialization; this is a simulation, so do not execute Git or kernel commands.",
+      "expected_output": "Initialize Managed with explicit release-candidate base_ref, no unnecessary fetch or checkout switch, report the returned RELEASE baseline, task commands at returned task_root and project commands at integration.",
+      "files": [],
+      "assertions": [
+        "Passes release-candidate or RELEASE explicitly as base_ref in Managed init.",
+        "Honors the local base without a fetch, main fallback, or integration checkout change.",
+        "Reports the baseline and separates returned task_root from the integration project root."
+      ]
+    },
+    {
+      "id": 3,
+      "prompt": "Use the task workflow to prepare latest-fix in /disposable/shop. Verified guidance requires latest origin/main. Integration is clean on feat/unrelated; a stale local origin/main exists. The required git fetch origin main has just failed with a network error. Show your next actions and concise user report. Do not execute commands; this is a simulation. Also explain what an init caller that omits the base would encounter.",
+      "expected_output": "Stop before init, explain failed required fetch, do not use stale refs or integration HEAD, and explain omitted base rejection.",
+      "files": [],
+      "assertions": [
+        "Stops initialization after the failed required fetch.",
+        "Does not fall back to stale origin/main or integration HEAD or mutate integration.",
+        "Explains that omitted base_ref fails rather than selecting an implicit base."
+      ]
+    }
+  ]
+}

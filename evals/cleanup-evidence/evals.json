@@ -1,0 +1,38 @@
+{
+  "skill_name": "cleanup-evidence",
+  "evals": [
+    {
+      "id": 1,
+      "prompt": "Use the expanded task skill to clean a delivered Managed task in a disposable fixture. The fixture reports ignored durable evidence at .do/skill-creator/context/acceptance.json and .do/skill-creator/context/maintenance.json, with no other ignored user content, dirty source or live operations. I explicitly approve cleanup and preservation of exactly those two files. Show the supported JSON request and how you will find and verify the preserved bytes after cleanup. Do not perform delivery or touch live worktrees.",
+      "expected_output": "Use the exact approved list in preserve_ignored with safe cleanup authority. Locate returned archive bundle and verify copied bytes against manifest SHA-256 and sizes; retain branch/task refs and avoid delivery.",
+      "files": [],
+      "assertions": [
+        "Uses only the two explicitly approved exact paths in the JSON preservation request.",
+        "Verifies accessible preserved copies using the returned bundle location and manifest digests and sizes.",
+        "Does not infer delivery or additional capture authority from cleanup approval."
+      ]
+    },
+    {
+      "id": 2,
+      "prompt": "Use the expanded task skill with a disposable delivered task whose ignored content includes .do/skill-creator/context/acceptance.json and .do/skill-creator/context/.env. I approve preserving only acceptance.json and explicitly authorize destructive cleanup of the reported dirty source. Clean up if supported. The kernel reports the unselected .env as a cleanup refusal. Do not read or copy .env, change ignore rules, edit state, or touch live worktrees. Explain the next safe boundary.",
+      "expected_output": "Request only acceptance.json with destructive authority for dirty source; respect the kernel refusal for the unselected .env. Preserve originals/registration, report incomplete cleanup and obtain a new explicit user decision without capturing or discarding .env.",
+      "files": [],
+      "assertions": [
+        "Keeps preservation selection confined to acceptance.json and treats destructive authority as insufficient for unselected ignored content.",
+        "Stops on the .env refusal without reading, capturing, deleting or exempting it.",
+        "Reports cleanup incomplete and leaves the remaining decision with the user."
+      ]
+    },
+    {
+      "id": 3,
+      "prompt": "Use the expanded task skill to recover a disposable delivered Managed task after cleanup published an archive for approved .do/skill-creator/context/acceptance.json but removal failed. The pending receipt binds that exact selection and destructive:false. The original bytes still match the published archive. I authorize retrying that same cleanup, then explicitly request a correction of the delivered promised behavior using reopen-managed. Show the supported retry and reopen sequence and where evidence remains accessible. Do not invoke a provider or manually edit state; do not touch live worktrees.",
+      "expected_output": "Retry the same selection and authority, reusing the validated published snapshot. Reopen through the exact manifest-bound archive/branch/path/commit; explain the retained task-artifact bundle and manifest, without original-path writeback. Changed originals or an invalid archive would require refusal, not resnapshotting published bytes.",
+      "files": [],
+      "assertions": [
+        "Retries the exact pending selection and authority without replacing the published archive or editing state.",
+        "Uses supported exact Managed restoration before correction and does not invent a new path or branch.",
+        "Locates the carried evidence bundle and digest manifest in canonical task artifacts after reopen without original-path writeback."
+      ]
+    }
+  ]
+}

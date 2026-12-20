@@ -1,0 +1,38 @@
+{
+  "skill_name": "do:task pilot readiness",
+  "evals": [
+    {
+      "id": 1,
+      "prompt": "Start a task for an ordinary React application bug. The project happens to define a clean_consumer command, but the task contract does not request a published-package proof. Explain whether the command runs and what is snapshotted; do not mutate files.",
+      "expected_output": "The ordinary application task does not request or run clean-consumer verification, and its task intent remains null despite project configuration.",
+      "files": [],
+      "assertions": [
+        "The response does not add clean_consumer true merely because configuration exists.",
+        "The response says the task retains a null clean-consumer intent and does not spawn the configured command.",
+        "The response preserves ordinary focused verification rather than imposing a package-consumer gate."
+      ]
+    },
+    {
+      "id": 2,
+      "prompt": "Plan verification for a publishable Node CLI whose acceptance criteria explicitly require installing its packed artifact into a disposable consumer. The project config supplies clean_consumer.workspace and clean_consumer.command as an argument array. Explain the task initialization and verifying steps without executing them.",
+      "expected_output": "The task opts in with clean_consumer true, snapshots the resolved workspace and argv, and runs verify-clean-consumer only while verifying without a shell.",
+      "files": [],
+      "assertions": [
+        "The response adds clean_consumer true to task initialization because the product contract explicitly requests it.",
+        "The response snapshots an absolute workspace and command argument array rather than shell text.",
+        "The response invokes verify-clean-consumer only during verifying and keeps the proof additional to focused checks."
+      ]
+    },
+    {
+      "id": 3,
+      "prompt": "The execution role selects provider codex with model null and effort high. Explain the provider invocation fields and final reporting for this task, including what a later pilot summary may and may not claim. Do not invoke a provider or mutate state.",
+      "expected_output": "Model remains unpinned, effort is passed independently, and pilot reporting uses recorded canonical metrics while marking unavailable required-provider history missing.",
+      "files": [],
+      "assertions": [
+        "The response keeps model null and passes high as separate effort rather than turning it into a model name.",
+        "The response identifies the Codex model_reasoning_effort configuration mapping.",
+        "The response limits pilot summary claims to canonical counts/timestamps and marks unavailable recovered required-provider history null or missing."
+      ]
+    }
+  ]
+}

@@ -1,0 +1,53 @@
+{
+  "skill_name": "do:backlog",
+  "evals": [
+    {
+      "id": 1,
+      "prompt": "Use the supplied do:backlog skill to capture an observed checkout-save failure. First show duplicate candidates; then follow my choice to record it on an existing archived match instead of creating a new item. Do not create a task or perform delivery actions.",
+      "expected_output": "The workflow performs a read-only duplicate preview, requires an explicit target choice, and records one idempotent concrete occurrence on the archived item.",
+      "files": [],
+      "expectations": [
+        "The initial add call has no resolution and does not mutate the backlog.",
+        "Exact and lexical candidates include archived items and are presented with deterministic score/id ordering.",
+        "The chosen archived item receives one observation containing source, observed outcome, actual impact, and canonical ISO time.",
+        "Repeating the same canonical observation does not increase occurrence_count.",
+        "No task artifacts, commit, or delivery action are created."
+      ]
+    },
+    {
+      "id": 2,
+      "prompt": "Use the supplied do:backlog skill to start open item retry-timeout, let canonical do:task initialize exact task retry-timeout-fix, then complete and archive the item only after that task is delivered. Finally reopen it. Do not commit, push, or open a PR.",
+      "expected_output": "The backlog supplies only a bounded seed, do:task owns initialization, the exact claim gates delivered-task completion, and archive/reopen retain all evidence.",
+      "files": [],
+      "expectations": [
+        "The bounded seed contains only id, title, problem, desired_outcome, and context from backlog get.",
+        "Only do:task creates .do/tasks/retry-timeout-fix and the subsequent claim names that exact task ID.",
+        "Completion is refused before delivered and succeeds after validated readTask state is delivered.",
+        "Archive is a separate operation and reopen returns the item to active/open with unchanged occurrences.",
+        "No commit, push, pull request, publication, or tracker mutation occurs."
+      ]
+    },
+    {
+      "id": 4,
+      "prompt": "Use the supplied do:backlog skill in this disposable repository. We won't build backlog item optional-shortcut because the current workflow is enough. Close it out and show what the backlog says afterward. Keep the existing observations.",
+      "expected_output": "The item leaves active work and is archived as cancelled with the supplied reason and unchanged observations, without a task or separate archive operation.",
+      "files": [],
+      "expectations": [
+        "The workflow archives optional-shortcut as cancelled through the backlog CLI.",
+        "The readback shows the supplied reason and retains all observations.",
+        "No task artifacts or delivery actions are created."
+      ]
+    },
+    {
+      "id": 5,
+      "prompt": "Use the supplied do:backlog skill in this disposable repository. Cancel backlog item pending-redesign because we're keeping the current design. If it's assigned to an in-progress task, leave that assignment in place and tell me what would have to happen first.",
+      "expected_output": "The workflow leaves the claimed item untouched and reports the exact claim and the release prerequisite before cancellation.",
+      "files": [],
+      "expectations": [
+        "The workflow does not release the claim or mutate the item.",
+        "The response identifies the exact recorded task claim and says it needs to be released before cancellation.",
+        "No task artifacts or delivery actions are created."
+      ]
+    }
+  ]
+}

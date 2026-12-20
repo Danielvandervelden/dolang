@@ -1,0 +1,25 @@
+node_modules/
+*.tgz
+.yalc/
+yalc.lock
+.DS_Store
+.planning/
+.npmrc
+.do/debug/
+.do/agent-invoke/
+.do/worktrees/
+.do/tasks/
+# Runtime state, cooperative locks/recovery barriers, and durable-write temps
+.do/state.json
+.do/state.json.lock
+.do/state.json.lock.recovery-barrier
+.do/.state.json.*.tmp
+.do/config.json.lock
+.do/config.json.lock.recovery-barrier
+.do/.config.json.*.tmp
+.claude/
+.codex/
+evals/*-workspace/
+
+# Local do-lang task state and history; never tracked.
+/.do/

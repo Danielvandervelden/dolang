@@ -1,0 +1,12 @@
+[extend]
+useDefault = true
+
+[[rules]]
+id = "generic-api-key"
+
+[[rules.allowlists]]
+description = "Synthetic recovery token in the backlog lock fixture"
+condition = "AND"
+paths = ['''^skills/scripts/__tests__/backlog\.test\.cjs$''']
+regexTarget = "secret"
+regexes = ['''^123e4567-e89b-42d3-a456-426614174000$''']

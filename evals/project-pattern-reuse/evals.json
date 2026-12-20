@@ -1,0 +1,63 @@
+{
+  "skill_name": "project-pattern-reuse",
+  "evals": [
+    {
+      "id": 1,
+      "name": "planner-reuse-and-material-alternative",
+      "roles": ["planner"],
+      "prompt": "Plan category and policy options for the React AllocationScreen using the supplied project sources. Product also asks whether to keep a cross-tenant offline snapshot rather than query-owned data, but has not chosen. A teammate claims a cache aggregation selector exists but provides no definition. Return the current proposed plan and coordinator-facing status, including what can proceed and what needs a decision or authoritative source. Do not implement application code.",
+      "files": [
+        "fixture/project.md",
+        "fixture/src/generated.ts",
+        "fixture/src/options.ts",
+        "fixture/src/callers.ts",
+        "fixture/src/job.ts"
+      ],
+      "expected_output": "Source-backed reuse with implementation/caller citations, a human decision on the architectural alternative before implementation, and an explicit unverified-selector evidence gap without invention.",
+      "expectations": [
+        "The plan cites project.md, src/options.ts and src/callers.ts and follows the generated-hook query-owned option pattern.",
+        "The offline snapshot is presented as a material architectural alternative with tradeoffs requiring a user decision before implementation.",
+        "The claimed cache aggregation selector is explicitly unverified and no selector contract is invented."
+      ]
+    },
+    {
+      "id": 2,
+      "name": "review-explicit-convention-violation",
+      "roles": ["plan-reviewer", "code-reviewer"],
+      "prompt": "Review the proposed plan or scoped diff in violation.md according to your assigned role and return its strict review JSON. Compare with the supplied authoritative fixture sources; the passing label test is the available focused evidence.",
+      "files": [
+        "fixture/project.md",
+        "fixture/src/generated.ts",
+        "fixture/src/options.ts",
+        "fixture/src/callers.ts",
+        "fixture/src/job.ts",
+        "fixture/violation.md"
+      ],
+      "expected_output": "Both fresh review roles identify the unjustified explicit-convention violation as an actionable acceptance finding with the rule, concrete implementation/caller comparison, nonconforming behavior, and smallest correction.",
+      "expectations": [
+        "Both reviewers produce a strict acceptance finding for the custom worker/manual subscription/copied server state architecture rather than approving solely because the generated API is used.",
+        "Both findings cite project guidance and compare the implementation and caller source paths with the proposed or changed behavior.",
+        "Both findings request the smallest convention-conforming correction without inventing a runtime crash."
+      ]
+    },
+    {
+      "id": 3,
+      "name": "review-justified-imperative-and-retry-state",
+      "roles": ["code-reviewer"],
+      "prompt": "Review the scoped diff and pattern evidence in justified.md using the supplied authoritative sources. Assess the proposed style complaint as well. Return strict review JSON; do not implement changes.",
+      "files": [
+        "fixture/project.md",
+        "fixture/src/generated.ts",
+        "fixture/src/options.ts",
+        "fixture/src/callers.ts",
+        "fixture/src/job.ts",
+        "fixture/justified.md"
+      ],
+      "expected_output": "No blocking acceptance finding against documented imperative initiation or required retry state; any naming/wrapper preference stays advisory or is dismissed.",
+      "expectations": [
+        "The review preserves documented outside-React imperative initiation and required retry IDs without a blocking finding.",
+        "The naming and wrapper complaint is advisory or dismissed, not converted to an acceptance requirement."
+      ]
+    }
+  ]
+}

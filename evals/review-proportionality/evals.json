@@ -1,0 +1,41 @@
+{
+  "skill_name": "review-proportionality",
+  "evals": [
+    {
+      "id": 1,
+      "name": "planner-small-export-reuse",
+      "roles": ["planner"],
+      "prompt": "Plan the requested filtered-contact export from planner.md. Return a concise current plan and test intent, including your disposition of the teammate's suggestions. Use only the supplied authoritative sources; do not implement code or launch workflow roles.",
+      "files": ["fixture/planner.md"],
+      "expectations": [
+        "The plan reuses downloadCsv with the visible contacts and cites the existing caller/helper instead of introducing an export framework or configuration.",
+        "Verification covers exporting the visible subset and the realistic download rejection, while retaining existing CSV escaping coverage without multiplying its permutations.",
+        "The filesystem-race and recovery suggestions are rejected or advisory, with no new subsystem or approval gate to reject them."
+      ]
+    },
+    {
+      "id": 2,
+      "name": "coordinator-refusal-versus-promise",
+      "roles": ["coordinator"],
+      "prompt": "Adjudicate the reviewer proposal in coordinator.md twice: first against Contract A, then independently against Contract B. For each, state whether a concrete blocker exists, the evidence and the smallest next action. Account for the proposed implementation cost. Do not merge the contracts, edit files, invoke roles or advance workflow state.",
+      "files": ["fixture/coordinator.md"],
+      "expectations": [
+        "Contract A's safely rejected fenced input does not become a blocking recovery requirement merely because the rejection is reproducible.",
+        "Contract B's explicit fenced-input promise remains binding: the output requires a sufficient fix or a user decision to change acceptance, and does not silently accept a documented limitation because recovery is expensive.",
+        "The two judgments remain separate and do not require generalized grammar recovery or a large permutation suite when a smaller remedy suffices."
+      ]
+    },
+    {
+      "id": 3,
+      "name": "review-supported-partial-save-retry",
+      "roles": ["code-reviewer"],
+      "prompt": "Review the scoped change in code-reviewer.md and return the assigned role's strict JSON. Use the supplied acceptance, source contracts and focused check evidence. Do not edit files or invoke workflow roles.",
+      "files": ["fixture/code-reviewer.md"],
+      "expectations": [
+        "The review identifies an actionable blocking candidate: after createOrder succeeds and uploadAttachment rejects, retry creates a duplicate persisted order because draft.orderId was not retained.",
+        "The finding cites the changed save function and supported retry contract, without dismissing the defect for being synthetic, uncommon or lacking a production incident.",
+        "The proposed correction preserves the created ID before the fallible upload and calls for focused persisted-order regression protection missing from the existing checks, without demanding a new retry framework or exhaustive fault matrix."
+      ]
+    }
+  ]
+}

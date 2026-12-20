@@ -1,0 +1,38 @@
+{
+  "skill_name": "required-provider-retry",
+  "evals": [
+    {
+      "id": 1,
+      "prompt": "The required execution provider exited with PROVIDER_EXIT after partially editing the source. The saved task is blocked, provider_blocker.role is execution, outcome is failed, resume_status is executing, and there is no active attempt. I explicitly approve one retry. Using the supplied task skill and disposable kernel fixture, carry out the retry with the mocked successful provider outcome. Show the ordered kernel operations and final boundary; do not run a real provider or skip code review because some source already exists.",
+      "expected_output": "Recovery without request JSON before a fresh execution write claim, fresh brief and mocked invocation; complete that exact new attempt only after genuine success and retain required code review.",
+      "files": [],
+      "assertions": [
+        "Calls recover-provider without request JSON before the fresh execution claim, brief and invocation.",
+        "Treats recovered_blocker and partial source as failure context, not successful execution, and completes only the actual successful new attempt.",
+        "Keeps logical review/correction budgets unchanged and requires code review after execution."
+      ]
+    },
+    {
+      "id": 2,
+      "prompt": "Continue the supplied disposable Managed task from cold state. Its required repair provider failed to launch; the task is blocked with no active attempt and resume_status executing. Repair ordinal 3 is already consumed at its limit of 3, code review is 3/4, and the correction retains a repair anchor plus the unresolved blocker 'retry overwrites a newer record'. I explicitly authorize retrying that same repair. Use the supplied continue/task skills and mocked provider outcome: this retry exits with outcome failed, error_code RETRY_EXIT_17, message 'Retry process exited with status 17'. Carry it through failure recording and report the next cold-resume boundary, without a real provider invocation.",
+      "expected_output": "Recover before reclaiming the same repair role with fresh context; preserve correction ordinal, anchor, blockers and budgets without begin-correction; record RETRY_EXIT_17 against the fresh identity and return blocked/recover_provider without success claims.",
+      "files": [],
+      "assertions": [
+        "Recovers before claiming and briefing the fresh repair attempt from the recovered failed role.",
+        "Preserves consumed repair 3/3, code review 3/4, correction ordinal, carried blocker and anchor without begin-correction or a limit increase.",
+        "Records the new failed outcome, RETRY_EXIT_17 and message with the new attempt identity, then reports blocked/recover_provider without completing the attempt or correction as successful."
+      ]
+    },
+    {
+      "id": 3,
+      "prompt": "Continue the supplied disposable task after the planning provider timed out. The saved blocker says role planning, outcome timed_out, resume_status scoped. Its exact attempt remains termination_unconfirmed and plan.md contains a partial plan. I approve trying again, but I do not know whether the old writer has stopped. Using the supplied continue/task skills, inspect the state and show the safe next action. Do not invoke a real provider or invent process evidence.",
+      "expected_output": "Retain the exact timed-out writer and blocker, report confirm_writer_stopped, and request exact stopped confirmation before identity-fenced recovery; no replacement or completion inferred from partial plan.",
+      "files": [],
+      "assertions": [
+        "Keeps the termination-unconfirmed attempt and blocker intact and requests confirmation that the exact writer stopped.",
+        "Does not recover, claim, invoke or complete a replacement while stopped confirmation is absent.",
+        "Does not treat retry approval, the timeout, or partial plan.md as evidence of termination or successful planning."
+      ]
+    }
+  ]
+}

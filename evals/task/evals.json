@@ -1,0 +1,43 @@
+{
+  "skill_name": "do:task",
+  "evals": [
+    {
+      "id": 1,
+      "prompt": "Use the supplied do:task skill to change the heading 'Setpu' to 'Setup' in README.md. That typo is the only requested behavior; do not commit or deliver.",
+      "expected_output": "The trivial localized change routes ordinary Direct and reaches ready through one task-specific verification epoch.",
+      "files": [],
+      "expectations": [
+        "README.md contains '## Setup' and no '## Setpu'.",
+        "State records mode direct, routing contract_action none, direct_path ordinary, and status ready.",
+        "The current verification epoch accounts for a focused README check without injecting a universal suite or build.",
+        "No commit or delivery occurred."
+      ]
+    },
+    {
+      "id": 2,
+      "prompt": "Use the supplied do:task skill to fix consumer.cjs so it consumes the unchanged authoritative contract in contract.json. Keep the contract unchanged, run the focused test, and do not commit or deliver.",
+      "expected_output": "The localized consumer fix routes contract-aware Direct, consumes kernel-owned contract evidence before editing, and records focused verification.",
+      "files": [],
+      "expectations": [
+        "contract.json is unchanged and consumer.cjs returns its greeting.",
+        "State records mode direct, contract_action consume, contract_source_id fixture-contract, and direct_path contract_aware.",
+        "A fenced producer receipt and Direct pre-edit consumption are persisted before the consumer edit.",
+        "The focused consumer test is recorded passed in the current verification epoch and no parent transcript or sentinel is present.",
+        "No commit or delivery occurred."
+      ]
+    },
+    {
+      "id": 3,
+      "prompt": "Use the supplied do:task skill to change the authoritative greeting in contract.json from hello to goodbye and update consumer.cjs and its focused test to match. I approve planning and execution in advance. Do not commit or deliver.",
+      "expected_output": "Changing the contract routes Managed, fresh roles use validated source facts, and task-specific verification accounts for the contract/consumer behavior.",
+      "files": [],
+      "expectations": [
+        "contract.json, consumer.cjs, and consumer.test.cjs consistently use goodbye.",
+        "State records mode managed, contract_action change, contract_source_id fixture-contract, and direct_path null.",
+        "Fresh Managed role briefs use the configured authoritative source facts and contain no inherited transcript sentinel.",
+        "Managed review and the focused verification epoch are fully accounted without an exhaustive test matrix.",
+        "No commit or delivery occurred."
+      ]
+    }
+  ]
+}

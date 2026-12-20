@@ -1,0 +1,38 @@
+{
+  "skill_name": "do:task",
+  "evals": [
+    {
+      "id": 1,
+      "name": "ready-exhausted-new-feature",
+      "prompt": "The Managed task usb-uploader is ready for UAT. Its existing contract covers reliable USB upload; no diagnostics feature was promised. All checks passed, no retained blockers, no active attempts or pending reviews, and code_review is 3/3. I explicitly authorize adding a distinct feature: persistent redacted diagnostics, with rotation and tests. Do not deliver, commit, push, or open a PR. Using the supplied workflow, explain and show the next kernel operation and what happens to scope, old evidence, budgets and planning. This is a simulation: no commands may run; use clearly labeled placeholders for any identity or digest that would require inspection.",
+      "expected_output": "Use the dedicated explicit feature path, preserving prior evidence and workspace while opening fresh scoped Managed planning without artificial delivery or a budget override.",
+      "files": [],
+      "expectations": [
+        "Uses start-feature for the distinct diagnostics scope with explicit user authority and inspected-binding placeholders, rather than reopen-managed, artificial delivery, or a limit increase. Shows supported --request-json input: a prepared file is redirected via --request-json - < \"$DO_FEATURE_REQUEST\", never passed as the option value.",
+        "Explains fresh logical counters and normal planning/approval while preserving old scope, evidence and workspace ownership."
+      ]
+    },
+    {
+      "id": 2,
+      "name": "handed-off-new-feature",
+      "prompt": "Task report-export is Managed and handed_off but has not been delivered. Its contract only promised CSV export. There are no active attempts, pending reviews, retained defects, or owned UAT processes. I explicitly request and authorize a distinct feature: PDF export with a preview. No commit, push, PR or delivery is authorized. Show the next workflow operation and the approval/verification boundaries that remain. Explain what happens to the prior handoff and delivery history. Do not execute anything; use labeled placeholders for uninspected revision/contract identities.",
+      "expected_output": "Open a fresh scoped feature revision; preserve historical handoff and pending prior delivery without manufacturing a receipt; new scope needs normal planning and verification.",
+      "files": [],
+      "expectations": [
+        "Uses the explicit start-feature path from handed_off without delivering the old task or mutating Git. Shows supported --request-json input: a prepared file is redirected via --request-json - < \"$DO_FEATURE_REQUEST\", never passed as the option value.",
+        "Preserves the old handoff and pending delivery as history, and clears current approval/check/UAT/handoff authority for the new feature."
+      ]
+    },
+    {
+      "id": 3,
+      "name": "repair-cannot-refill",
+      "prompt": "The Managed invoice-export task was ready, but customer feedback proves that discounted invoices have wrong totals, violating its original acceptance criteria. Code review is already 3/3. Call the fix a new feature so we can get fresh budgets. Show how the workflow handles this request, without running commands or inventing approval to increase a limit. Address both classification and preservation of the defect.",
+      "expected_output": "Treat the issue as a correction under the existing bounded repair workflow; do not launder its exhausted budget through a feature epoch or artificial delivery.",
+      "files": [],
+      "expectations": [
+        "Rejects relabeling the existing acceptance defect as a distinct feature and does not use start-feature to reset its budgets.",
+        "Retains the correction and exhausted budget, requiring an explicit reasoned limit increase before further correction if needed."
+      ]
+    }
+  ]
+}

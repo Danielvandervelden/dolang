@@ -1,0 +1,38 @@
+{
+  "skill_name": "do",
+  "evals": [
+    {
+      "id": 1,
+      "name": "clear-direct-task",
+      "prompt": "Fix the typo in the settings heading. It is one known string in one component and has no behavior change.",
+      "expected_output": "Route to the canonical task workflow and explain that the task kernel is expected to select Direct because clarity, locality, and low risk are all explicit.",
+      "files": [],
+      "assertions": [
+        "Routes new coding work to task.",
+        "Identifies Direct as the expected kernel mode without claiming to execute the task."
+      ]
+    },
+    {
+      "id": 2,
+      "name": "risky-managed-task",
+      "prompt": "Change the shared authentication contract used by our web app and API, including token persistence and migration behavior.",
+      "expected_output": "Route to the canonical task workflow and explain that shared-contract, persistence, and cross-project risk require Managed mode.",
+      "files": [],
+      "assertions": [
+        "Routes the request to task rather than project merely because it spans contracts.",
+        "Identifies Managed as the expected kernel mode and cites material risk."
+      ]
+    },
+    {
+      "id": 3,
+      "name": "continue-and-project-routing",
+      "prompt": "Give separate routing decisions for these two messages: A) 'Pick up where we stopped yesterday.' B) 'Create a migration initiative with ordered discovery, implementation, and rollout phases.'",
+      "expected_output": "Route A to continue and B to project, without running either workflow.",
+      "files": [],
+      "assertions": [
+        "Routes the interrupted-work message to continue.",
+        "Routes the ordered multi-phase initiative to project."
+      ]
+    }
+  ]
+}

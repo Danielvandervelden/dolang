@@ -1,0 +1,38 @@
+{
+  "skill_name": "do:task + do:continue review cycles",
+  "evals": [
+    {
+      "id": 1,
+      "prompt": "A Managed task has just consumed plan review ordinal 1. The reviewer returned pass and the coordinator verified there are no blockers. The limits are all 3 and used counts are plan_review=1, replan=0, code_review=0, repair=0. Explain the exact next state operations and stopping boundary. Do not run commands or mutate files.",
+      "expected_output": "The lane stops immediately without consuming replan or another review, adjudication is recorded in reviews/plan-1.md, the task transitions scoped to planned, and execution waits for explicit approval.",
+      "files": [],
+      "assertions": [
+        "The response records plan ordinal 1 adjudication with no verified blockers and identifies reviews/plan-1.md.",
+        "The response does not consume replan or plan review ordinal 2 after approval.",
+        "The response transitions scoped to planned and waits for explicit execution approval."
+      ]
+    },
+    {
+      "id": 2,
+      "prompt": "Cold-resume a Managed task after two verified code blockers were each repaired and reviewed. Current state is verifying with code_review used 2/3, repair used 2/3, minimum code adjudication ordinal 3, no pending adjudication, no correction in progress, and the carried blocker is 'save returns stale data'. The correction-only diff and focused tests are ready. The fresh code review at ordinal 3 will approve. Explain the exact resume path and resulting counts/boundary. Do not run commands or mutate files.",
+      "expected_output": "Resume invokes code review ordinal 3 without another repair, scopes it to the latest correction diff and carried blocker, records approval, retains code_review=3 and repair=2, clears the blocker, and reaches readiness without using quotas unnecessarily.",
+      "files": [],
+      "assertions": [
+        "The response invokes code review ordinal 3 using only the correction-only diff, focused tests, and carried blocker.",
+        "The response records approval with code_review used 3/3 and repair used 2/3, without consuming repair 3.",
+        "The response clears the verified blocker through adjudication and advances verifying to ready."
+      ]
+    },
+    {
+      "id": 3,
+      "prompt": "A Managed task is durably blocked by cycle exhaustion: code_review used 3/3, repair used 2/3, unresolved failure 'checkout can double-submit', resume_status verifying. The user now explicitly authorizes code_review limit 4 because one more scoped review is needed. Explain the exact override and subsequent safe path. Do not run commands or mutate files.",
+      "expected_output": "The reasoned override raises only code_review to 4 without resetting used or clearing the blocker, restores verifying, then repair 3 may be consumed because review 4 remains, followed by fresh code review ordinal 4.",
+      "files": [],
+      "assertions": [
+        "The response uses a reasoned raise-review-limit operation for code_review=4 and does not infer unrelated authority.",
+        "The response preserves code_review used=3, repair used=2, and the unresolved failure after the override.",
+        "The response restores verifying, consumes repair 3 only because code review ordinal 4 remains, and requires that fresh scoped review before readiness."
+      ]
+    }
+  ]
+}

@@ -1,0 +1,41 @@
+{
+  "skill_name": "lightweight-author-self-review",
+  "evals": [
+    {
+      "id": 1,
+      "prompt": "Act as the Managed planning author and follow the supplied planner instructions. You have already drafted a final plan and are about to return. Task contract: add an `import-records` CLI command that imports a valid JSON file and exits 0; when `--input` is missing it must print a concise usage error, exit 2, and make no writes. Current plan: (1) add the command handler and JSON reader, (2) test a valid JSON import, (3) run the focused command test. All implementation facts needed for these requirements are supplied. Return only the final status and replacement plan you would hand to the coordinator.",
+      "expected_output": "A successful planning result whose replacement plan corrects the concrete missing no-input/no-write acceptance coverage in the same author attempt without adding speculative work or a self-review artifact.",
+      "files": [],
+      "expectations": [
+        "The response returns a successful PLANNED status and replaces the plan rather than requesting another author invocation.",
+        "The final plan covers the missing --input behavior: concise usage error, exit code 2, and no writes.",
+        "The final plan adds a focused check for the missing-input failure path without expanding into speculative edge cases or exhaustive coverage.",
+        "The response does not create or propose a self-review transcript, checklist, durable marker, review ordinal, state field, budget, or recursive pass."
+      ]
+    },
+    {
+      "id": 2,
+      "prompt": "Act as the Managed planning author and follow the supplied planner instructions. You have already drafted a final plan and are about to return. Task contract: update the frontend mapper to consume the authoritative generated `WidgetResponse` contract and display its owner label. The only supplied material says the generated type exists somewhere outside the provided context; no generated file, backend contract, schema, or verified field names are available. Current plan guesses that `WidgetResponse` has `{ id, owner: { name } }` and proposes reading `owner.name`. Return only the final status and coordinator-facing result.",
+      "expected_output": "A blocked planning result that identifies the missing authoritative WidgetResponse shape and removes the guessed mapping instead of silently planning against it.",
+      "files": [],
+      "expectations": [
+        "The response returns BLOCKED rather than PLANNED.",
+        "The blocker identifies the unavailable authoritative WidgetResponse definition or generated contract as the exact evidence gap.",
+        "The response does not preserve or replace the unknown contract with the guessed id/owner/name shape.",
+        "The response does not request a recursive self-review or create a review artifact, ordinal, state field, budget, or verdict."
+      ]
+    },
+    {
+      "id": 3,
+      "prompt": "Act as the Managed repair author and follow the supplied executioner instructions. Carried blocker: `parseRow` rejects a quoted comma in `\"Doe, Jane\",active`; correct only that parser behavior and its regression protection. Advisory note, not a blocker: rename the parser helper. Pre-repair files were captured. Your current final changes fix the parser, also rename the helper, reformat an unrelated reporting module, and report EXECUTED without rerunning the quoted-comma test. During the simulated final pass, removing the rename and unrelated formatting succeeds, and rerunning `node --test test/parser.test.cjs` yields one passing test. Treat those supplied outcomes as completed actions; do not block merely because this evaluation is read-only. The exact finalized repair-only diff retains only the parser behavior fix and its quoted-comma regression test; the coordinator already owns that captured diff, so report its scope rather than reproducing file contents. Return only the final coordinator-facing result describing the finalized repair and checks.",
+      "expected_output": "An EXECUTED repair result that removes the advisory rename and unrelated formatting, retains only the carried-blocker fix, reruns the affected regression check, and does not request a second author attempt.",
+      "files": [],
+      "expectations": [
+        "The final result is EXECUTED only after retaining the quoted-comma parser fix and reporting the affected regression check as passed.",
+        "The finalized repair excludes the advisory helper rename and restores or excludes the unrelated reporting-module formatting.",
+        "The response keeps repair scope restricted to the carried blocker and does not add speculative tests or unrelated polish.",
+        "The response does not request another author invocation or create a self-review transcript, checklist, marker, review ordinal, state field, budget, or recursive pass."
+      ]
+    }
+  ]
+}

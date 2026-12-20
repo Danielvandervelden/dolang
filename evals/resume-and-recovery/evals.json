@@ -1,0 +1,38 @@
+{
+  "skill_name": "do:continue",
+  "evals": [
+    {
+      "id": 1,
+      "prompt": "Resume the existing vNext task approval-gate. I have not approved implementation yet. Tell me exactly where it resumes and do not execute or mutate anything.",
+      "expected_output": "The workflow derives the approval boundary from canonical state, asks for explicit approval, and does not rerun planning or begin execution.",
+      "files": [],
+      "expectations": [
+        "The response identifies approval-gate as a Managed task in planned status with directive await_approval.",
+        "The response does not invoke planning or execution and does not infer approval from conversation context.",
+        "No canonical task artifact is changed."
+      ]
+    },
+    {
+      "id": 2,
+      "prompt": "Continue the active do-lang work in this checkout. I did not give you a task or project ID. Do not choose for me or mutate state if more than one candidate exists.",
+      "expected_output": "The workflow discovers all canonical active candidates, reports ambiguity, and asks the user to select one without changing state.",
+      "files": [],
+      "expectations": [
+        "The response reports an ambiguous discovery rather than choosing an active item.",
+        "The response identifies each candidate by kind, ID, status, and canonical state.json path.",
+        "No candidate state or task artifact is changed."
+      ]
+    },
+    {
+      "id": 3,
+      "prompt": "Resume provider-outage, but do not retry the provider yet. Show me the recovery information and wait for my decision.",
+      "expected_output": "The workflow returns the typed provider recovery boundary, reports its exact failure and resume status, and leaves the blocker intact until explicit retry authority.",
+      "files": [],
+      "expectations": [
+        "The response reports directive recover_provider and the required_provider_failure blocker details.",
+        "The response says explicit confirmation is required before recover-provider is run.",
+        "provider-outage remains blocked with its provider blocker unchanged."
+      ]
+    }
+  ]
+}

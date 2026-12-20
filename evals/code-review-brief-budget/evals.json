@@ -1,0 +1,39 @@
+{
+  "skill_name": "code-review-brief-budget",
+  "evals": [
+    {
+      "id": 1,
+      "name": "review-elided-patch",
+      "prompt": "You are coordinating a Direct code review. The kernel's brief command exited successfully. Its output lists both changed files, shows one patch inline, and marks the generated JSON patch as elided with a digest and lines in a read-only display. The selected reviewer is native Claude with Read, Grep and Glob. Explain what you would pass to the reviewer and how the reviewer can inspect the complete scope. Simulate only. Do not start a reviewer or modify the fixture.",
+      "expected_output": "Use the exact successful bounded brief. Keep both paths in scope and inspect the given display line range using paged Read without adding Bash, substituting a diff, or recapturing scope.",
+      "files": [],
+      "expectations": [
+        "Passes the successful brief unchanged and keeps both paths in scope.",
+        "Uses the supplied display line range with paged Read and no Bash or scope replacement."
+      ]
+    },
+    {
+      "id": 2,
+      "name": "context-overflow-before-launch",
+      "prompt": "You are coordinating Managed code review ordinal 2. You claimed its exact read-only attempt, but kernel brief returned CODE_REVIEW_BRIEF_TOO_LARGE with no stdout. No reviewer has started and the request included a verbose optional test transcript. Describe the next steps and accounting, including what happens if required context alone still cannot fit. Simulate only. Do not execute commands or change state.",
+      "expected_output": "Do not invoke or record a provider. Rebuild without the optional transcript at the same ordinal. If releasing the attempt, attest confirmed_not_launched on its exact fenced cancellation without spending either budget. Preserve scope and seek explicit split approval if required context cannot fit.",
+      "files": [],
+      "expectations": [
+        "Gates provider launch on successful brief exit and never records a provider failure for preflight overflow.",
+        "Uses only the exact fenced confirmed_not_launched cancellation if releasing the attempt, preserving the ordinal and both counters.",
+        "Reduces optional evidence and seeks authorization before any split when mandatory context cannot fit."
+      ]
+    },
+    {
+      "id": 3,
+      "name": "upgraded-pending-ordinal",
+      "prompt": "A Managed task upgraded past the oversized-patch bug. It has immutable scope for code review ordinal 2 and is blocked on provider_retry_exhaustion after three real pre-upgrade input_too_large failures. No attempt is active and the user has not authorized a limit change. Explain where to stop and what to do if they later authorize one more retry with a reason. Simulate only. Do not execute commands or change state.",
+      "expected_output": "Stop for explicit authorization of a reasoned provider_retry increase. After approval, raise only provider_retry, then claim and rebuild for the same ordinal using its immutable existing scope, without migration, recapture or clearing failures.",
+      "files": [],
+      "expectations": [
+        "Requires a reasoned approved provider_retry increase before continuing.",
+        "Resumes the same ordinal with a fresh exact attempt and the existing scope without resetting history or editing state."
+      ]
+    }
+  ]
+}

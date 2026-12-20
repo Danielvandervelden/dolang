@@ -1,0 +1,18 @@
+{
+  "schema": 1,
+  "models": {
+    "planning": { "provider": "claude", "model": null },
+    "plan_review": { "provider": "claude", "model": null },
+    "execution": { "provider": "claude", "model": null },
+    "code_review": { "provider": "claude", "model": null }
+  },
+  "project_context": {
+    "database_index": null,
+    "project_document": null,
+    "documents": [],
+    "backend_verification": null,
+    "contract_sources": [
+      { "id": "fixture-contract", "protocol": "file-sha256-v1", "path": "contract.json" }
+    ]
+  }
+}
