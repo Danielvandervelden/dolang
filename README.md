@@ -7,6 +7,14 @@ enough state to resume in a new conversation and use isolated Git worktrees.
 
 **1.0.0** is the first public release of a privately developed tool.
 
+## About this project
+
+do-lang is my own way of working, shaped around my own workflow. You're very
+welcome to use it, fork it or borrow ideas from it, but think of it mainly as
+inspiration rather than a supported product. I'm happy to read issues and
+suggestions, though I'll only pick up changes that also improve or fix
+something in my own flow.
+
 ## Install
 
 ### Prerequisites

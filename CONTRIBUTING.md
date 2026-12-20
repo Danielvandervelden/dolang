@@ -1,7 +1,10 @@
 # Contributing to do-lang
 
-[Issues](https://github.com/Danielvandervelden/dolang/issues) are welcome.
-For a bug, describe the expected result, what happened, and the smallest
+do-lang is tailored to my own workflow and shared mainly as inspiration (see
+[About this project](README.md#about-this-project)).
+[Issues](https://github.com/Danielvandervelden/dolang/issues) and suggestions
+are welcome; I'll pick up changes that also improve or fix something in my own
+flow. For a bug, describe the expected result, what happened, and the smallest
 synthetic example that reproduces it. For a change, discuss the problem and
 approach in an issue before opening a pull request. Report suspected
 vulnerabilities [privately](SECURITY.md).
