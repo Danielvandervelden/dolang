@@ -7,6 +7,7 @@ const { renderCompletionResult, updateResult } = require("./result-state.cjs");
 const {
   parseReviewProviderResponse,
   extractReviewTransport,
+  recoverReviewSubstance,
   reviewOutputSchema,
   validateFormatCorrection,
 } = require("./review.cjs");
@@ -4377,7 +4378,13 @@ function recordReviewProviderResult(options) {
         errorCode: error.code || "INVALID_REVIEW_OUTPUT",
         message: error.message,
       };
-      if (!pending.format_recovery && options.response.trim()) {
+      if (
+        !pending.format_recovery &&
+        options.response.trim() &&
+        (direct ||
+          kind === "plan" ||
+          recoverReviewSubstance(kind, options.response, transport) !== null)
+      ) {
         pending = {
           ...pending,
           format_recovery: {

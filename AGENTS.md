@@ -260,6 +260,11 @@ than 500 combined lines is a hard gate: compact or split the task.
   require code review.
 - An exact read-only Managed reviewer attempt claimed before scope capture can
   be cancelled without a provider failure only if the reviewer never launched.
+- For a newly rejected Managed code review, reserve format correction only
+  when the original substance is losslessly recoverable. Otherwise retain
+  raw provenance and retry a fresh review under `provider_retry` on the same
+  ordinal and captured scope. Plan and Direct reviews keep format targets
+  for invalid nonblank responses.
 - Code-review brief limits apply only to the prompt. Elide patch sections
   first, then configured project documents largest first as needed. Keep
   repository instructions, the task, plan pattern evidence and the complete

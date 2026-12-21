@@ -275,23 +275,29 @@ function extractReviewTransport(response, transport = "text") {
   return JSON.stringify(envelope.structured_output);
 }
 
+function recoverReviewSubstance(kind, original, transport = "text") {
+  try {
+    const envelope = isolateReviewEnvelope(
+      extractReviewTransport(original, transport),
+    );
+    if (envelope === null) return null;
+    return parseReviewProviderResponse(
+      kind,
+      JSON.stringify(parseUniqueJson(envelope, true)),
+    );
+  } catch {
+    return null;
+  }
+}
+
 function validateFormatCorrection(
   kind,
   original,
   correction,
   transport = "text",
 ) {
-  let originalResult;
-  try {
-    const envelope = isolateReviewEnvelope(
-      extractReviewTransport(original, transport),
-    );
-    if (envelope === null) throw new Error("Ambiguous original");
-    originalResult = parseReviewProviderResponse(
-      kind,
-      JSON.stringify(parseUniqueJson(envelope, true)),
-    );
-  } catch {
+  const originalResult = recoverReviewSubstance(kind, original, transport);
+  if (originalResult === null) {
     throw new VNextReviewError(
       "REVIEW_FORMAT_FIDELITY_FAILED",
       "Original review substance cannot be recovered losslessly; a format correction cannot invent it",
@@ -410,5 +416,6 @@ module.exports = {
   parseReviewProviderResponse,
   reviewOutputSchema,
   extractReviewTransport,
+  recoverReviewSubstance,
   validateFormatCorrection,
 };

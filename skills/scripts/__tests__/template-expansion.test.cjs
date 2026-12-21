@@ -292,7 +292,7 @@ describe("canonical template expansion", () => {
     }
   });
 
-  test("both hosts route saved review formatting through the dedicated operation", () => {
+  test("both hosts distinguish fresh Managed retries from format-only recovery", () => {
     for (const platform of ["claude", "codex"]) {
       const task = expandTemplate(
         fs.readFileSync(path.join(ROOT, "skills/task.md"), "utf8"),
@@ -306,7 +306,17 @@ describe("canonical template expansion", () => {
       assert.match(block, /"kind":"<plan\|code\|direct_code>","ordinal":<N>/);
       assert.doesNotMatch(block, /attempt_id|response|source|diff/);
       assert.match(task, /review_kind/);
-      assert.match(continuation, /correct_review_format/);
+      for (const skill of [task, continuation]) {
+        const guidance = skill.replace(/\s+/g, " ");
+        assert.match(
+          guidance,
+          /unrecoverable Managed code review .*?missing `location`.*?`invoke_consumed_review` for a fresh read-only .*?same ordinal and captured scope/,
+        );
+        assert.match(
+          guidance,
+          /A recoverable Managed code review .*?trailing comma.*?`correct_review_format`/,
+        );
+      }
     }
   });
   test("rendered feedback commands load in both isolated runtimes with honest installed version", (t) => {

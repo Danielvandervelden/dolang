@@ -480,6 +480,11 @@ function deriveTaskResume(options) {
           : {}),
         blockers: state.reviews.unresolved_code_blockers,
       };
+      if (pending.provider_result === null && pending.provider_failures.length) {
+        directive.guidance = pending.format_recovery
+          ? "Run only correct-review-format with kind and ordinal for the saved original. Do not start a fresh review."
+          : "Under provider_retry, claim a fresh read-only attempt and rebuild the brief on the same ordinal. Reuse any captured scope. Do not reserve again or recapture it.";
+      }
     } else if (
       state.reviews.code_review.used < state.reviews.minimum_adjudication.code
     ) {
