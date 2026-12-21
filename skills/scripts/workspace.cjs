@@ -2450,16 +2450,26 @@ function nonTaskStatus(taskRoot, taskId) {
   );
 }
 
-function hasDisposableIgnoredDirectory(taskRoot, relative) {
-  let current = taskRoot;
+function hasDisposableIgnoredDirectory(taskRoot, relative, untrackedDirectories) {
+  let current = "";
   for (const part of relative.split("/")) {
-    current = path.join(current, part);
+    current = path.posix.join(current, part);
     if (!DISPOSABLE_IGNORED_DIRECTORIES.has(part)) continue;
-    try {
-      return fs.lstatSync(current).isDirectory();
-    } catch {
-      return false;
+    if (!untrackedDirectories.has(current)) {
+      try {
+        if (!fs.lstatSync(path.join(taskRoot, current)).isDirectory())
+          return false;
+      } catch {
+        return false;
+      }
+      const tracked = runGit(
+        taskRoot,
+        ["--literal-pathspecs", "ls-files", "-z", "--", current],
+        { encoding: null },
+      );
+      untrackedDirectories.set(current, tracked.length === 0);
     }
+    if (untrackedDirectories.get(current)) return true;
   }
   return false;
 }
@@ -2605,6 +2615,7 @@ function ignoredNonDisposablePaths(taskRoot, taskId, selection = []) {
       .split("\0")
       .filter(Boolean);
   });
+  const untrackedDirectories = new Map();
   return ignored
     .filter((relative) => {
       const normalized = relative.replace(/\/$/, "");
@@ -2614,7 +2625,11 @@ function ignoredNonDisposablePaths(taskRoot, taskId, selection = []) {
         normalized.startsWith(`${lifecyclePath}/`)
       )
         return false;
-      return !hasDisposableIgnoredDirectory(taskRoot, normalized);
+      return !hasDisposableIgnoredDirectory(
+        taskRoot,
+        normalized,
+        untrackedDirectories,
+      );
     })
     .sort(compareCodeUnits);
 }

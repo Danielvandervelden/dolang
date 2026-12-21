@@ -1369,6 +1369,34 @@ if (args[2] === "noisy" || (args[2] === "diff" && args[3] === "--binary")) {
     assert.equal(fs.existsSync(cwd), false);
   });
 
+  test("safe cleanup protects ignored files beside tracked build files but accepts untracked caches", () => {
+    fs.writeFileSync(path.join(root, ".gitignore"), "build/\n");
+    fs.mkdirSync(path.join(root, "build"));
+    fs.writeFileSync(path.join(root, "build/keep.txt"), "tracked\n");
+    git("add", "-f", ".gitignore", "build/keep.txt");
+    git("commit", "-m", "test: track a file inside ignored build output");
+    const taskId = "tracked-build";
+    const { cwd } = deliveredTask(taskId);
+    const options = { cwd: root, taskId, destructive: false };
+    const config = path.join(cwd, "build/.npmrc");
+    fs.writeFileSync(config, "save-exact=true\n");
+    fs.mkdirSync(path.join(cwd, "build/node_modules"));
+    fs.writeFileSync(path.join(cwd, "build/node_modules/entry"), "generated\n");
+
+    assert.throws(() => cleanupTaskWorktree(options), {
+      code: "TASK_WORKTREE_IGNORED_CONTENT",
+      details: { paths: ["build/.npmrc"] },
+    });
+    assert.equal(fs.readFileSync(config, "utf8"), "save-exact=true\n");
+
+    fs.unlinkSync(config);
+    const cache = path.join(cwd, ".pytest_cache");
+    fs.mkdirSync(cache);
+    fs.writeFileSync(path.join(cache, ".gitignore"), "*\n");
+    fs.writeFileSync(path.join(cache, "entry"), "generated\n");
+    assert.equal(cleanupTaskWorktree(options).cleaned, true);
+  });
+
   test("safe cleanup removes ignored CDK and Docusaurus directories but protects other output", () => {
     fs.mkdirSync(path.join(root, "src"));
     fs.writeFileSync(path.join(root, "src/app.ts"), "export const app = 1;\n");

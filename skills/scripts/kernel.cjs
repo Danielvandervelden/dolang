@@ -362,6 +362,7 @@ function usage() {
     "  .docusaurus, .mypy_cache, .next, .nuxt, .pytest_cache, .ruff_cache, .svelte-kit, .turbo, .vite,",
     "  __pycache__, build, cdk.out, coverage, dist, node_modules and out.",
     "  This applies to whole directories at any depth. Only real directories qualify. Files and symlinks with the same names still block cleanup.",
+    "  A directory that contains tracked files does not qualify.",
     "  Optional preserve_ignored array (default []): explicitly approved exact task-relative ignored, untracked regular files. No directories, globs, symlinks, traversal, lifecycle or Git metadata.",
     "  Selected bytes are preserved under the hashed archive's cleanup-evidence/<cleanup-revision>/files/<original-path>, with manifest.json and returned SHA-256/size entries. Unselected ignored user content refuses cleanup even with destructive:true.",
     "  Retry with the same selection and authority. A published archive fixes the bytes; changed source refuses removal. Managed reopen retains bundles as canonical task artifacts, without original-path writeback.",

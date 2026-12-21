@@ -257,7 +257,7 @@ cleanup removes ignored dependency, build and cache directories named
 `.svelte-kit`, `.turbo`, `.vite`, `__pycache__`, `build`, `cdk.out`, `coverage`,
 `dist`, `node_modules` and `out`. This applies to the whole directory at any
 depth. Only real directories qualify. Files and symlinks with the same names
-still block cleanup.
+still block cleanup. A directory that contains tracked files does not qualify.
 
 For durable project evidence, approve the exact ignored-file list separately.
 The cleanup request accepts
