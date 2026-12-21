@@ -33,11 +33,15 @@ const CREATE_RECOVERY_SCHEMA = "do.worktree-create-recovery.vnext.v1";
 const TERMINAL_TASK_STATUSES = new Set(["delivered", "abandoned"]);
 const TASK_ID_PATTERN = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 const DISPOSABLE_IGNORED_DIRECTORIES = new Set([
+  ".mypy_cache",
   ".next",
   ".nuxt",
+  ".pytest_cache",
+  ".ruff_cache",
   ".svelte-kit",
   ".turbo",
   ".vite",
+  "__pycache__",
   "build",
   "coverage",
   "dist",
