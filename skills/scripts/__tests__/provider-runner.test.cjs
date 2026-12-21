@@ -37,6 +37,8 @@ describe("vNext fresh-context provider runner", () => {
       assert.match(result.stdout, /timed_out, launch_failed, or failed/);
       assert.match(result.stdout, /runner-owned final-message file/);
       assert.match(result.stdout, /PROVIDER_OUTPUT_FAILED/);
+      assert.match(result.stdout, /failed\/PROVIDER_OUTPUT_TOO_LARGE/);
+      assert.match(result.stdout, /timed_out\/PROVIDER_TERMINATED/);
     }
     assert.deepEqual(fs.readdirSync(root), []);
   });
@@ -350,33 +352,175 @@ describe("vNext fresh-context provider runner", () => {
     });
   });
 
-  test("returns a typed timeout from bounded foreground work", () => {
+  test("keeps only the final message or diagnostic tail from large Codex runs", () => {
+    const child = `
+      const fs = require("fs");
+      const chunk = Buffer.alloc(64 * 1024, "x");
+      for (let i = 0; i < (40 * 1024 * 1024) / chunk.length; i++) {
+        fs.writeSync(1, chunk);
+        fs.writeSync(2, chunk);
+      }
+      fs.writeSync(2, process.argv[3]);
+      fs.writeFileSync(process.argv[1], "final message\\n");
+      process.exitCode = Number(process.argv[2]);
+    `;
+    const suffix = "終".repeat(2000) + " diagnostic end\n";
+    let directory;
+    function runWithExit(status) {
+      return runProvider(
+        {
+          provider: "codex",
+          prompt: "Implement.",
+          workspace: root,
+          access: "write",
+          deadline_ms: 30_000,
+        },
+        {
+          spawn(command, args, options) {
+            const output = args[args.indexOf("--output-last-message") + 1];
+            directory = path.dirname(output);
+            return spawnSync(
+              process.execPath,
+              ["-e", child, output, String(status), suffix],
+              options,
+            );
+          },
+        },
+      );
+    }
+
+    const result = runWithExit(0);
+    assert.equal(result.outcome, "completed");
+    assert.equal(result.response, "final message");
+    assert.equal(fs.existsSync(directory), false);
+    assert.throws(
+      () => runWithExit(1),
+      (error) => {
+        assert.equal(error.outcome, "failed");
+        assert.equal(error.code, "PROVIDER_FAILED");
+        assert.equal(error.details.stderr, suffix.slice(-2000));
+        return true;
+      },
+    );
+    assert.equal(fs.existsSync(directory), false);
+  });
+
+  test("keeps termination unconfirmed when a signalled Codex launcher leaves a live writer", () => {
+    const launcher = `
+      const child = require("node:child_process").spawn(
+        process.execPath, ["-e", "setTimeout(() => {}, 2000)"], { stdio: "inherit" },
+      );
+      require("fs").writeFileSync("writer.pid", String(child.pid));
+      process.kill(process.pid, "SIGKILL");
+    `;
     assert.throws(
       () =>
         runProvider(
           {
-            provider: "claude",
-            prompt: "Review.",
+            provider: "codex",
+            prompt: "Implement.",
             workspace: root,
-            access: "read",
-            deadline_ms: 1_000,
+            access: "write",
+            deadline_ms: 5_000,
           },
           {
-            spawn: () => ({
-              status: null,
-              signal: "SIGTERM",
-              error: Object.assign(new Error("timed out"), {
-                code: "ETIMEDOUT",
-              }),
-            }),
+            spawn: (command, args, options) =>
+              spawnSync(process.execPath, ["-e", launcher], options),
           },
         ),
-      (error) =>
-        error.code === "PROVIDER_TIMEOUT" &&
-        error.outcome === "timed_out" &&
-        error.details.deadline_ms === 1_000 &&
-        error.details.access === "read",
+      (error) => {
+        const pid = Number(fs.readFileSync(path.join(root, "writer.pid"), "utf8"));
+        assert.ok(process.kill(pid, 0));
+        assert.equal(error.outcome, "timed_out");
+        assert.equal(error.code, "PROVIDER_TERMINATED");
+        assert.equal(error.details.signal, "SIGKILL");
+        assert.equal(error.details.status, null);
+        return true;
+      },
     );
+  });
+
+  test("distinguishes launch failures, capture overflow and errors after launch", () => {
+    const request = {
+      provider: "claude",
+      prompt: "Review.",
+      workspace: root,
+      access: "read",
+      deadline_ms: 5_000,
+    };
+    assert.throws(
+      () =>
+        runProvider(request, {
+          spawn: (command, args, options) =>
+            spawnSync(path.join(root, "missing"), args, options),
+        }),
+      { outcome: "launch_failed", code: "PROVIDER_LAUNCH_FAILED" },
+    );
+    assert.throws(
+      () =>
+        runProvider(request, {
+          spawn: () => ({ error: { code: "ENOBUFS" } }),
+        }),
+      { outcome: "failed", code: "PROVIDER_OUTPUT_TOO_LARGE" },
+    );
+    assert.throws(
+      () =>
+        runProvider(request, {
+          spawn: () => ({
+            pid: 123,
+            status: 1,
+            signal: null,
+            error: Object.assign(new Error("pipe closed"), { code: "EPIPE" }),
+            stderr: "x".repeat(3000) + "end",
+          }),
+        }),
+      {
+        outcome: "failed",
+        code: "PROVIDER_FAILED",
+        details: {
+          provider: "claude",
+          status: 1,
+          signal: null,
+          stderr: "x".repeat(1997) + "end",
+        },
+      },
+    );
+  });
+
+  test("returns a typed timeout and removes the Codex temporary directory", () => {
+    let directory;
+    function spawn(command, args) {
+      if (command === "codex") {
+        const output = args[args.indexOf("--output-last-message") + 1];
+        directory = path.dirname(output);
+      }
+      return {
+        status: null,
+        signal: "SIGTERM",
+        error: Object.assign(new Error("timed out"), { code: "ETIMEDOUT" }),
+      };
+    }
+    for (const provider of ["claude", "codex"]) {
+      const request = {
+        provider,
+        prompt: "Review.",
+        workspace: root,
+        access: "read",
+        deadline_ms: 1_000,
+      };
+      assert.throws(() => runProvider(request, { spawn }), {
+        code: "PROVIDER_TIMEOUT",
+        outcome: "timed_out",
+        details: {
+          provider,
+          deadline_ms: 1_000,
+          access: "read",
+          status: null,
+          signal: "SIGTERM",
+        },
+      });
+    }
+    assert.equal(fs.existsSync(directory), false);
   });
 
   test("fails when Codex does not produce a final message", () => {
