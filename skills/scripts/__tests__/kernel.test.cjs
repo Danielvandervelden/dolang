@@ -721,6 +721,7 @@ describe("vNext kernel CLI", () => {
       path.join(project, "project.md"),
       "# Internal project context\n",
     );
+    fs.writeFileSync(path.join(project, ".gitignore"), "!/.do/tasks/\n");
     spawnSync("git", ["-C", project, "add", "."], { encoding: "utf8" });
     const commit = spawnSync(
       "git",
@@ -742,6 +743,7 @@ describe("vNext kernel CLI", () => {
     git("remote", "add", "origin", path.join(root, "remote.git"));
     git("fetch", "origin", "main");
     git("checkout", "-b", "feat/unrelated");
+    git("rm", ".gitignore");
     fs.writeFileSync(path.join(project, "feature-only.txt"), "unrelated\n");
     git("add", "feature-only.txt");
     git("commit", "-m", "test: unrelated integration work");
@@ -772,6 +774,18 @@ describe("vNext kernel CLI", () => {
     assert.equal(fs.existsSync(marker), false);
     const output = JSON.parse(result.stdout);
     assert.equal(output.state.workspace.baseline_head, mainHead);
+    const statePath = `.do/tasks/${request.id}/state.json`;
+    assert.equal(git("check-ignore", statePath), statePath);
+    assert.equal(output.diagnostics[0].code, "TASK_STATE_NOT_IGNORED");
+    assert.equal(output.diagnostics[0].id, request.id);
+    assert.equal(
+      output.diagnostics[0].path,
+      path.join(output.task_root, statePath),
+    );
+    assert.equal(
+      git("-C", output.task_root, "status", "--porcelain", "--", statePath),
+      `?? ${statePath}`,
+    );
     assert.equal(output.state.workspace.baseline_tree, mainTree);
     assert.equal(git("-C", output.task_root, "rev-parse", "HEAD"), mainHead);
     assert.equal(

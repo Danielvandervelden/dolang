@@ -201,8 +201,13 @@ than 500 combined lines is a hard gate: compact or split the task.
   restoration. Relative configuration resolves against integration first:
   internal paths map into the task checkout, external paths retain identity,
   and absolute paths remain unchanged. Creation and nested restoration validate
-  real parents and repository-local Git exclusion. Recursive application tools
-  require their own `.do/worktrees/**` exclusion.
+  real parents and ensure `/.do/worktrees/` and `/.do/tasks/` in the shared
+  Git `info/exclude`. Git must ignore the worktree container in integration.
+  If the task checkout still exposes its state file, creation or restoration
+  succeeds with a diagnostic naming that file. Unsafe exclude metadata and
+  Git command failures still block the operation. Cleanup separately requires
+  Git to ignore `/.do/task-archives/`. Recursive application tools require
+  their own `.do/worktrees/**` exclusion.
 - A quiescent, pre-commit Managed task can explicitly refresh onto a local
   descendant of its active base. The init baseline, superseded baseline refs,
   and old/new source evidence remain immutable. The new base becomes the
