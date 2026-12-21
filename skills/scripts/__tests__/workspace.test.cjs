@@ -617,6 +617,87 @@ if (args[2] === "noisy" || (args[2] === "diff" && args[3] === "--binary")) {
     });
   });
 
+  function createDirectWorktree(taskId) {
+    return createTaskWorktree({
+      baseRef: "HEAD",
+      integrationRoot: root,
+      taskId,
+      branch: `fix/${taskId}`,
+      initialize(cwd, lifecycle) {
+        return createTask({
+          cwd,
+          taskId,
+          title: taskId,
+          goal: "Keep task state out of Git status.",
+          mode: "direct",
+          workspace: captureWorkspaceBaseline({ cwd, taskId }),
+          lifecycle,
+          coordination: COORDINATION,
+          projectContext: NO_CONTEXT,
+        });
+      },
+    });
+  }
+
+  test("excludes only task state from status and preserves shared exclusions across creation and safe cleanup", () => {
+    const exclude = path.join(root, ".git", "info", "exclude");
+    const existing = "/local.txt\n/.do/worktrees/\n/.do/task-archives/";
+    fs.writeFileSync(exclude, existing);
+    const taskId = "clean-status";
+    const { task_root: cwd } = createDirectWorktree(taskId);
+    assert.equal(git("-C", cwd, "status", "--porcelain"), "");
+    const unrelated = path.join(cwd, ".do", "notes.txt");
+    fs.writeFileSync(unrelated, "visible\n");
+    assert.equal(
+      git("-C", cwd, "status", "--porcelain", "--untracked-files=all"),
+      "?? .do/notes.txt",
+    );
+    fs.unlinkSync(unrelated);
+    const exclusions = fs.readFileSync(exclude, "utf8");
+    assert.equal(exclusions, `${existing}\n/.do/tasks/\n`);
+    createDirectWorktree("another-task");
+    assert.equal(fs.readFileSync(exclude, "utf8"), exclusions);
+    abandonTask({ cwd, taskId, authorized: true, reason: "Fixture complete." });
+    cleanupTaskWorktree({ cwd: root, taskId, destructive: false });
+    assert.equal(fs.existsSync(cwd), false);
+  });
+
+  test("adding the task exclusion preserves a sibling's frozen verification digest", () => {
+    const taskId = "older-task";
+    const { task_root: cwd } = createDirectWorktree(taskId);
+    const exclude = path.join(root, ".git", "info", "exclude");
+    fs.writeFileSync(
+      exclude,
+      fs.readFileSync(exclude, "utf8").replace("/.do/tasks/\n", ""),
+    );
+    assert.equal(git("-C", cwd, "status", "--porcelain"), "?? .do/");
+    const options = { cwd, taskId };
+    transitionTask({
+      ...options,
+      expectedStatus: "scoped",
+      nextStatus: "executing",
+    });
+    transitionTask({
+      ...options,
+      expectedStatus: "executing",
+      nextStatus: "verifying",
+    });
+    beginVerification({
+      ...options,
+      checks: [
+        {
+          id: "diff",
+          command: ["git", "diff", "--check"],
+          protects: "Check tracked edits for whitespace errors.",
+        },
+      ],
+    });
+    createDirectWorktree("newer-task");
+    assert.equal(git("-C", cwd, "status", "--porcelain"), "");
+    const checked = runVerificationCheck({ ...options, checkId: "diff" });
+    assert.equal(checked.outcome.status, "passed");
+  });
+
   test("creates a deterministic isolated task and preserves dirty work until explicit cleanup authority", () => {
     fs.writeFileSync(
       path.join(root, ".gitignore"),
@@ -1517,7 +1598,7 @@ if (args[2] === "noisy" || (args[2] === "diff" && args[3] === "--binary")) {
     git("branch", "-D", branch);
   });
 
-  for (const placement of ["nested", "historical-sibling"]) {
+  for (const placement of ["nested", "nested-override", "historical-sibling"]) {
     test(`restores a cleaned delivered Managed ${placement} task at its receipt-bound path before reopening`, () => {
       const taskId = "restore-delivered";
       const branch = "feat/restore-delivered";
@@ -1541,7 +1622,7 @@ if (args[2] === "noisy" || (args[2] === "diff" && args[3] === "--binary")) {
         },
       };
       let created;
-      if (placement === "nested") {
+      if (placement !== "historical-sibling") {
         created = createTaskWorktree(createOptions);
       } else {
         const taskRoot = path.join(
@@ -1578,6 +1659,10 @@ if (args[2] === "noisy" || (args[2] === "diff" && args[3] === "--binary")) {
       );
       advanceToVerification(taskId, taskRoot);
       fs.writeFileSync(path.join(taskRoot, "restored.txt"), "reviewed\n");
+      if (placement === "nested-override") {
+        fs.writeFileSync(path.join(taskRoot, ".gitignore"), "!/.do/tasks/\n");
+        git("-C", taskRoot, "add", ".gitignore");
+      }
       consumeReview({ cwd: taskRoot, taskId, kind: "code" });
       captureReviewScope({ cwd: taskRoot, taskId });
       const attempt = claimAttempt({
@@ -1663,6 +1748,26 @@ if (args[2] === "noisy" || (args[2] === "diff" && args[3] === "--binary")) {
         preserveIgnored,
       });
       assert.equal(fs.existsSync(taskRoot), false);
+      if (placement === "nested-override") {
+        const statePath = `.do/tasks/${taskId}/state.json`;
+        assert.equal(git("check-ignore", statePath), statePath);
+        const result = refreshKernel({ cwd: root, taskId }, "reopen-managed", {
+          source: "user",
+          feedback: "Correct a delivered defect.",
+        });
+        assert.equal(result.restored, true);
+        assert.equal(result.state.revision_epochs.current.number, 2);
+        assert.equal(result.diagnostics[0].code, "TASK_STATE_NOT_IGNORED");
+        assert.equal(
+          result.diagnostics[0].path,
+          path.join(taskRoot, statePath),
+        );
+        assert.equal(
+          gitAt("status", "--porcelain", "--", statePath),
+          `?? ${statePath}`,
+        );
+        return;
+      }
       if (placement === "nested") {
         const container = path.dirname(taskRoot);
         fs.rmdirSync(container);
@@ -1691,7 +1796,10 @@ if (args[2] === "noisy" || (args[2] === "diff" && args[3] === "--binary")) {
         const exclude = path.join(root, ".git", "info", "exclude");
         fs.writeFileSync(
           exclude,
-          fs.readFileSync(exclude, "utf8").replace("/.do/worktrees/\n", ""),
+          fs
+            .readFileSync(exclude, "utf8")
+            .replace("/.do/worktrees/\n", "")
+            .replace("/.do/tasks/\n", ""),
         );
       }
       const reopened = reopenArchivedTaskWorktree({
@@ -1712,11 +1820,13 @@ if (args[2] === "noisy" || (args[2] === "diff" && args[3] === "--binary")) {
       assert.equal(reopened.reopened.state.cleanup, null);
       assert.equal(fs.existsSync(cleaned.archive), false);
       assert.equal(gitAt("rev-parse", "HEAD"), deliveredHead);
-      if (placement === "nested")
+      if (placement === "nested") {
+        assert.equal(gitAt("status", "--porcelain"), "");
         assert.equal(
           git("check-ignore", ".do/worktrees/restore-delivered/restored.txt"),
           ".do/worktrees/restore-delivered/restored.txt",
         );
+      }
       if (preserveIgnored.length > 0) {
         const bundleRelative = path.relative(
           cleaned.archive,

@@ -1205,6 +1205,7 @@ function createTaskWorktree(options) {
         "Created worktree does not match the requested repository, branch, and base commit",
       );
     }
+    const diagnostics = taskStateDiagnostics(taskIdentity.path, options.taskId);
     const lifecycle = {
       schema: TASK_WORKTREE_LIFECYCLE_SCHEMA,
       integration_root: integration.path,
@@ -1239,7 +1240,7 @@ function createTaskWorktree(options) {
       integration_root: integration.path,
       task_root: taskIdentity.path,
       branch_ref: taskIdentity.branch_ref,
-      diagnostics: inventory.diagnostics,
+      diagnostics: [...inventory.diagnostics, ...diagnostics],
     };
   } catch (error) {
     let rolledBack = false;
@@ -1298,13 +1299,7 @@ function writeJsonReplace(filePath, value) {
   fs.renameSync(temporary, filePath);
 }
 
-function ensureRepositoryPathExcluded(
-  integrationRoot,
-  repository,
-  pattern,
-  probe,
-  codePrefix,
-) {
+function ensureExcludePattern(repository, pattern, codePrefix) {
   const infoDirectory = path.join(repository, "info");
   const infoStat = fs.lstatSync(infoDirectory, { throwIfNoEntry: false });
   if (infoStat && (!infoStat.isDirectory() || infoStat.isSymbolicLink())) {
@@ -1334,6 +1329,17 @@ function ensureRepositoryPathExcluded(
     });
   }
 
+  return excludePath;
+}
+
+function ensureRepositoryPathExcluded(
+  integrationRoot,
+  repository,
+  pattern,
+  probe,
+  codePrefix,
+) {
+  const excludePath = ensureExcludePattern(repository, pattern, codePrefix);
   const ignored = runGitRaw(
     integrationRoot,
     ["check-ignore", "--no-index", "--quiet", "--", probe],
@@ -1346,6 +1352,25 @@ function ensureRepositoryPathExcluded(
       { path: excludePath, probe },
     );
   }
+}
+
+function taskStateDiagnostics(taskRoot, taskId) {
+  const relative = `${taskPathspec(taskId)}/state.json`;
+  const args = ["check-ignore", "--no-index", "--quiet", "--", relative];
+  const result = runGitRaw(taskRoot, args, { allowFailure: true });
+  if (result.error || result.signal || ![0, 1].includes(result.status)) {
+    throw gitFailure(taskRoot, args, result);
+  }
+  if (result.status === 0) return [];
+  return [
+    {
+      kind: "task",
+      id: taskId,
+      code: "TASK_STATE_NOT_IGNORED",
+      path: path.join(taskRoot, relative),
+      message: `Git still shows ${relative} in this worktree despite the repository-local exclusion.`,
+    },
+  ];
 }
 
 function ensureTaskArchivesExcluded(integrationRoot, repository) {
@@ -1392,6 +1417,7 @@ function prepareNestedTaskWorktree(integrationRoot, repository, target) {
     `${path.relative(integrationRoot, target).split(path.sep).join("/")}/`,
     "TASK_WORKTREE",
   );
+  ensureExcludePattern(repository, "/.do/tasks/", "TASK_WORKTREE");
   for (const relative of [".do", ".do/worktrees"]) {
     const directory = path.join(integrationRoot, relative);
     if (!fs.existsSync(directory)) fs.mkdirSync(directory);
@@ -2015,10 +2041,10 @@ function reopenArchivedTaskWorktree(options) {
   const holding = `${located.directory}.restore-${
     process.pid
   }-${crypto.randomUUID()}`;
-  if (
+  const nested =
     lifecycle.task_root ===
-    path.join(integration.path, ".do", "worktrees", options.taskId)
-  ) {
+    path.join(integration.path, ".do", "worktrees", options.taskId);
+  if (nested) {
     prepareNestedTaskWorktree(
       integration.path,
       integration.repository,
@@ -2049,6 +2075,9 @@ function reopenArchivedTaskWorktree(options) {
         "Restored worktree does not match the archived branch and cleanup commit",
       );
     }
+    const diagnostics = nested
+      ? taskStateDiagnostics(identity.path, options.taskId)
+      : [];
     const targetDirectory = path.join(
       identity.path,
       ".do",
@@ -2080,7 +2109,14 @@ function reopenArchivedTaskWorktree(options) {
       task_root: identity.path,
       restored: true,
       task: readTask({ cwd: identity.path, taskId: options.taskId }),
-      reopened,
+      ...(diagnostics.length ? { diagnostics } : {}),
+      reopened:
+        reopened && diagnostics.length
+          ? {
+              ...reopened,
+              diagnostics: [...(reopened.diagnostics || []), ...diagnostics],
+            }
+          : reopened,
     };
   } catch (error) {
     try {
