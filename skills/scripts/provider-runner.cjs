@@ -53,9 +53,10 @@ function usage() {
     "  completed uses Claude stdout or the Codex runner-owned final-message file.",
     "  Codex stdout is discarded and temporary files are removed after the run.",
     "  timed_out/PROVIDER_TIMEOUT: provider deadline exceeded.",
+    "  timed_out/PROVIDER_TERMINATED: Codex launcher ended by signal. The writer may still be running.",
     "  launch_failed/PROVIDER_LAUNCH_FAILED: provider process did not start.",
     "  failed/PROVIDER_OUTPUT_TOO_LARGE: captured output exceeded the buffer limit (ENOBUFS).",
-    "  failed/PROVIDER_FAILED: process error, nonzero exit or signal after launch.",
+    "  failed/PROVIDER_FAILED: process error, nonzero exit or Claude signal after launch.",
     `  Process failures include up to the last ${STDERR_LIMIT} characters of stderr.`,
     "  failed/PROVIDER_OUTPUT_FAILED: missing or empty Codex final message.",
     "  failed/INVALID_REVIEW_OUTPUT: invalid review response.",
@@ -387,15 +388,29 @@ function runProvider(rawRequest, dependencies = {}) {
     } finally {
       if (stderrFd !== null) fs.closeSync(stderrFd);
     }
+    const processDetails = {
+      provider: request.provider,
+      signal: result.signal ?? null,
+      status: result.status ?? null,
+    };
     if (result.error?.code === "ETIMEDOUT") {
       throw new ProviderRunnerError(
         "PROVIDER_TIMEOUT",
         `${request.provider} exceeded its ${request.deadline_ms}ms deadline`,
         {
-          provider: request.provider,
+          ...processDetails,
           access: request.access,
           deadline_ms: request.deadline_ms,
         },
+        "timed_out",
+      );
+    }
+    if (request.provider === "codex" && result.signal) {
+      // The launcher can die while its child still holds the workspace.
+      throw new ProviderRunnerError(
+        "PROVIDER_TERMINATED",
+        `Codex launcher terminated by ${result.signal}. The writer may still be running.`,
+        { ...processDetails, stderr: readStderrTail(stderrPath) },
         "timed_out",
       );
     }
@@ -403,7 +418,7 @@ function runProvider(rawRequest, dependencies = {}) {
       throw new ProviderRunnerError(
         "PROVIDER_OUTPUT_TOO_LARGE",
         `${request.provider} exceeded the captured output buffer limit`,
-        { provider: request.provider },
+        processDetails,
         "failed",
       );
     }
@@ -413,7 +428,7 @@ function runProvider(rawRequest, dependencies = {}) {
       throw new ProviderRunnerError(
         "PROVIDER_LAUNCH_FAILED",
         result.error.message,
-        { provider: request.provider },
+        processDetails,
         "launch_failed",
       );
     }
@@ -425,7 +440,7 @@ function runProvider(rawRequest, dependencies = {}) {
             ? `${request.provider} terminated by ${result.signal}`
             : `${request.provider} exited with status ${result.status}`),
         {
-          provider: request.provider,
+          ...processDetails,
           stderr: stderrPath
             ? readStderrTail(stderrPath)
             : String(result.stderr || "").slice(-STDERR_LIMIT),

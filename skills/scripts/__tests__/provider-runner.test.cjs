@@ -38,6 +38,7 @@ describe("vNext fresh-context provider runner", () => {
       assert.match(result.stdout, /runner-owned final-message file/);
       assert.match(result.stdout, /PROVIDER_OUTPUT_FAILED/);
       assert.match(result.stdout, /failed\/PROVIDER_OUTPUT_TOO_LARGE/);
+      assert.match(result.stdout, /timed_out\/PROVIDER_TERMINATED/);
     }
     assert.deepEqual(fs.readdirSync(root), []);
   });
@@ -404,6 +405,41 @@ describe("vNext fresh-context provider runner", () => {
     assert.equal(fs.existsSync(directory), false);
   });
 
+  test("keeps termination unconfirmed when a signalled Codex launcher leaves a live writer", () => {
+    const launcher = `
+      const child = require("node:child_process").spawn(
+        process.execPath, ["-e", "setTimeout(() => {}, 2000)"], { stdio: "inherit" },
+      );
+      require("fs").writeFileSync("writer.pid", String(child.pid));
+      process.kill(process.pid, "SIGKILL");
+    `;
+    assert.throws(
+      () =>
+        runProvider(
+          {
+            provider: "codex",
+            prompt: "Implement.",
+            workspace: root,
+            access: "write",
+            deadline_ms: 5_000,
+          },
+          {
+            spawn: (command, args, options) =>
+              spawnSync(process.execPath, ["-e", launcher], options),
+          },
+        ),
+      (error) => {
+        const pid = Number(fs.readFileSync(path.join(root, "writer.pid"), "utf8"));
+        assert.ok(process.kill(pid, 0));
+        assert.equal(error.outcome, "timed_out");
+        assert.equal(error.code, "PROVIDER_TERMINATED");
+        assert.equal(error.details.signal, "SIGKILL");
+        assert.equal(error.details.status, null);
+        return true;
+      },
+    );
+  });
+
   test("distinguishes launch failures, capture overflow and errors after launch", () => {
     const request = {
       provider: "claude",
@@ -432,14 +468,21 @@ describe("vNext fresh-context provider runner", () => {
         runProvider(request, {
           spawn: () => ({
             pid: 123,
-            error: new Error("pipe closed"),
+            status: 1,
+            signal: null,
+            error: Object.assign(new Error("pipe closed"), { code: "EPIPE" }),
             stderr: "x".repeat(3000) + "end",
           }),
         }),
       {
         outcome: "failed",
         code: "PROVIDER_FAILED",
-        details: { provider: "claude", stderr: "x".repeat(1997) + "end" },
+        details: {
+          provider: "claude",
+          status: 1,
+          signal: null,
+          stderr: "x".repeat(1997) + "end",
+        },
       },
     );
   });
@@ -468,7 +511,13 @@ describe("vNext fresh-context provider runner", () => {
       assert.throws(() => runProvider(request, { spawn }), {
         code: "PROVIDER_TIMEOUT",
         outcome: "timed_out",
-        details: { provider, deadline_ms: 1_000, access: "read" },
+        details: {
+          provider,
+          deadline_ms: 1_000,
+          access: "read",
+          status: null,
+          signal: "SIGTERM",
+        },
       });
     }
     assert.equal(fs.existsSync(directory), false);
