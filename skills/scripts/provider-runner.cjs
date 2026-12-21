@@ -16,6 +16,8 @@ const {
   SUPPORTED_REASONING_EFFORTS,
 } = require("./config.cjs");
 
+const STDERR_LIMIT = 2000;
+
 class ProviderRunnerError extends Error {
   constructor(code, message, details = {}, outcome = null) {
     super(message);
@@ -48,9 +50,15 @@ function usage() {
     "",
     "Provider outcomes:",
     "  completed, timed_out, launch_failed, or failed",
-    "  Failures retain a descriptive error code and message.",
-    "  Codex responses use a runner-owned final-message file that is always removed.",
-    "  Missing or empty Codex final output is failed/PROVIDER_OUTPUT_FAILED.",
+    "  completed uses Claude stdout or the Codex runner-owned final-message file.",
+    "  Codex stdout is discarded and temporary files are removed after the run.",
+    "  timed_out/PROVIDER_TIMEOUT: provider deadline exceeded.",
+    "  launch_failed/PROVIDER_LAUNCH_FAILED: provider process did not start.",
+    "  failed/PROVIDER_OUTPUT_TOO_LARGE: captured output exceeded the buffer limit (ENOBUFS).",
+    "  failed/PROVIDER_FAILED: process error, nonzero exit or signal after launch.",
+    `  Process failures include up to the last ${STDERR_LIMIT} characters of stderr.`,
+    "  failed/PROVIDER_OUTPUT_FAILED: missing or empty Codex final message.",
+    "  failed/INVALID_REVIEW_OUTPUT: invalid review response.",
     "",
     "A new non-persistent provider process receives the prompt on stdin.",
     "Provider authentication remains owned by the provider CLI.",
@@ -310,6 +318,30 @@ function providerCommand(request, options = {}) {
   return { command: "codex", args };
 }
 
+function readStderrTail(stderrPath) {
+  const fd = fs.openSync(stderrPath, "r");
+  try {
+    const { size } = fs.fstatSync(fd);
+    // Allow up to four UTF-8 bytes per character before trimming the text.
+    const tail = Buffer.alloc(Math.min(size, STDERR_LIMIT * 4));
+    let offset = 0;
+    while (offset < tail.length) {
+      const read = fs.readSync(
+        fd,
+        tail,
+        offset,
+        tail.length - offset,
+        size - tail.length + offset,
+      );
+      if (read === 0) break;
+      offset += read;
+    }
+    return tail.toString("utf8", 0, offset).slice(-STDERR_LIMIT);
+  } finally {
+    fs.closeSync(fd);
+  }
+}
+
 function runProvider(rawRequest, dependencies = {}) {
   const request = validateRequest(rawRequest);
   const spawn = dependencies.spawn || spawnSync;
@@ -336,14 +368,25 @@ function runProvider(rawRequest, dependencies = {}) {
       lastMessagePath,
       schemaPath,
     });
-    const result = spawn(invocation.command, invocation.args, {
+    const stderrPath = temporaryDirectory
+      ? path.join(temporaryDirectory, "stderr.txt")
+      : null;
+    const options = {
       cwd: request.workspace,
       input: request.prompt,
       encoding: "utf8",
-      maxBuffer: 16 * 1024 * 1024,
       timeout: request.deadline_ms,
       killSignal: "SIGKILL",
-    });
+    };
+    const stderrFd = stderrPath ? fs.openSync(stderrPath, "wx", 0o600) : null;
+    let result;
+    try {
+      if (stderrFd !== null) options.stdio = ["pipe", "ignore", stderrFd];
+      else options.maxBuffer = 16 * 1024 * 1024;
+      result = spawn(invocation.command, invocation.args, options);
+    } finally {
+      if (stderrFd !== null) fs.closeSync(stderrFd);
+    }
     if (result.error?.code === "ETIMEDOUT") {
       throw new ProviderRunnerError(
         "PROVIDER_TIMEOUT",
@@ -356,7 +399,17 @@ function runProvider(rawRequest, dependencies = {}) {
         "timed_out",
       );
     }
-    if (result.error) {
+    if (result.error?.code === "ENOBUFS") {
+      throw new ProviderRunnerError(
+        "PROVIDER_OUTPUT_TOO_LARGE",
+        `${request.provider} exceeded the captured output buffer limit`,
+        { provider: request.provider },
+        "failed",
+      );
+    }
+    const started =
+      result.pid > 0 || Number.isInteger(result.status) || result.signal;
+    if (result.error && !started) {
       throw new ProviderRunnerError(
         "PROVIDER_LAUNCH_FAILED",
         result.error.message,
@@ -364,18 +417,23 @@ function runProvider(rawRequest, dependencies = {}) {
         "launch_failed",
       );
     }
-    if (result.status !== 0) {
+    if (result.error || result.status !== 0 || result.signal) {
       throw new ProviderRunnerError(
         "PROVIDER_FAILED",
-        `${request.provider} exited with status ${result.status}`,
+        result.error?.message ||
+          (result.signal
+            ? `${request.provider} terminated by ${result.signal}`
+            : `${request.provider} exited with status ${result.status}`),
         {
           provider: request.provider,
-          stderr: String(result.stderr || "").slice(-2000),
+          stderr: stderrPath
+            ? readStderrTail(stderrPath)
+            : String(result.stderr || "").slice(-STDERR_LIMIT),
         },
         "failed",
       );
     }
-    let response = String(result.stdout || "");
+    let response;
     if (lastMessagePath) {
       try {
         response = fs.readFileSync(lastMessagePath, "utf8");
@@ -395,7 +453,7 @@ function runProvider(rawRequest, dependencies = {}) {
           "failed",
         );
       }
-    }
+    } else response = String(result.stdout || "");
     const rawResponse = response;
     if (request.review_kind) {
       try {
