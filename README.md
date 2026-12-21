@@ -251,13 +251,20 @@ Cleanup is another explicit action after delivery or explicit abandonment. For
 example: “Clean up the delivered settings-heading task worktree.” It archives
 canonical task history under the integration checkout's `.do/task-archives/`,
 removes only the exact owned worktree, and retains local branches and task refs.
-Dirty or unmerged work is preserved unless separately authorized; ignored user
-content also prevents cleanup, including with destructive authority. For durable
-project evidence, approve the exact ignored-file list separately. The cleanup
-request accepts `preserve_ignored: [".do/skill-creator/context/acceptance.json"]`;
-it accepts regular ignored, untracked files, not directories, globs, symlinks,
-absolute/traversing paths or lifecycle/Git metadata. Unselected ignored files,
-including `.env`, continue to block cleanup.
+Cleanup preserves dirty or unmerged work unless separately authorized. Safe
+cleanup removes ignored dependency, build and cache directories named
+`.docusaurus`, `.mypy_cache`, `.next`, `.nuxt`, `.pytest_cache`, `.ruff_cache`,
+`.svelte-kit`, `.turbo`, `.vite`, `__pycache__`, `build`, `cdk.out`, `coverage`,
+`dist`, `node_modules` and `out`. This applies to the whole directory at any
+depth. Only real directories qualify. Files and symlinks with the same names
+still block cleanup.
+
+For durable project evidence, approve the exact ignored-file list separately.
+The cleanup request accepts
+`preserve_ignored: [".do/skill-creator/context/acceptance.json"]` for regular
+ignored, untracked files. It excludes directories, globs, symlinks,
+absolute/traversing paths and lifecycle/Git metadata. Other unselected ignored
+user content, including `.env`, blocks cleanup even with destructive authority.
 
 Selected bytes are copied before removal into the existing hashed archive under
 `cleanup-evidence/<cleanup-revision>/files/<original-path>`. The result's

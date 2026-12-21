@@ -1369,6 +1369,57 @@ if (args[2] === "noisy" || (args[2] === "diff" && args[3] === "--binary")) {
     assert.equal(fs.existsSync(cwd), false);
   });
 
+  test("safe cleanup removes ignored CDK and Docusaurus directories but protects other output", () => {
+    fs.mkdirSync(path.join(root, "src"));
+    fs.writeFileSync(path.join(root, "src/app.ts"), "export const app = 1;\n");
+    fs.writeFileSync(
+      path.join(root, ".gitignore"),
+      "cdk.out\n.docusaurus\ntest-results/\nsrc/app.js\nsrc/app.d.ts\n",
+    );
+    git("add", ".gitignore", "src/app.ts");
+    git("commit", "-m", "test: track TypeScript source and ignore output");
+    const taskId = "build-output";
+    const { cwd } = deliveredTask(taskId);
+    const options = { cwd: root, taskId, destructive: false };
+    const link = path.join(cwd, ".docusaurus");
+    const files = [
+      "cdk.out",
+      "src/app.js",
+      "src/app.d.ts",
+      "test-results/report",
+    ];
+    fs.symlinkSync("src", link);
+    fs.mkdirSync(path.join(cwd, "test-results"));
+    for (const file of files) fs.writeFileSync(path.join(cwd, file), file);
+
+    assert.throws(() => cleanupTaskWorktree(options), {
+      code: "TASK_WORKTREE_IGNORED_CONTENT",
+      details: {
+        paths: [
+          ".docusaurus",
+          "cdk.out",
+          "src/app.d.ts",
+          "src/app.js",
+          "test-results",
+        ],
+      },
+    });
+    assert.equal(fs.readlinkSync(link), "src");
+    for (const file of files) {
+      assert.equal(fs.readFileSync(path.join(cwd, file), "utf8"), file);
+      fs.unlinkSync(path.join(cwd, file));
+    }
+    fs.unlinkSync(link);
+    fs.rmdirSync(path.join(cwd, "test-results"));
+
+    for (const output of ["cdk.out", "src/.docusaurus"]) {
+      fs.mkdirSync(path.join(cwd, output));
+      fs.writeFileSync(path.join(cwd, output, "entry"), "generated\n");
+    }
+    assert.equal(cleanupTaskWorktree(options).cleaned, true);
+    assert.equal(fs.existsSync(cwd), false);
+  });
+
   for (const scenario of [
     "do-symlink",
     "container-symlink",
