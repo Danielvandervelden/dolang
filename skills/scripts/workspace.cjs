@@ -38,6 +38,7 @@ const CREATE_RECOVERY_SCHEMA = "do.worktree-create-recovery.vnext.v1";
 const TERMINAL_TASK_STATUSES = new Set(["delivered", "abandoned"]);
 const TASK_ID_PATTERN = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 const DISPOSABLE_IGNORED_DIRECTORIES = new Set([
+  ".docusaurus",
   ".mypy_cache",
   ".next",
   ".nuxt",
@@ -48,6 +49,7 @@ const DISPOSABLE_IGNORED_DIRECTORIES = new Set([
   ".vite",
   "__pycache__",
   "build",
+  "cdk.out",
   "coverage",
   "dist",
   "node_modules",
@@ -2448,16 +2450,26 @@ function nonTaskStatus(taskRoot, taskId) {
   );
 }
 
-function hasDisposableIgnoredDirectory(taskRoot, relative) {
-  let current = taskRoot;
+function hasDisposableIgnoredDirectory(taskRoot, relative, untrackedDirectories) {
+  let current = "";
   for (const part of relative.split("/")) {
-    current = path.join(current, part);
+    current = path.posix.join(current, part);
     if (!DISPOSABLE_IGNORED_DIRECTORIES.has(part)) continue;
-    try {
-      return fs.lstatSync(current).isDirectory();
-    } catch {
-      return false;
+    if (!untrackedDirectories.has(current)) {
+      try {
+        if (!fs.lstatSync(path.join(taskRoot, current)).isDirectory())
+          return false;
+      } catch {
+        return false;
+      }
+      const tracked = runGit(
+        taskRoot,
+        ["--literal-pathspecs", "ls-files", "-z", "--", current],
+        { encoding: null },
+      );
+      untrackedDirectories.set(current, tracked.length === 0);
     }
+    if (untrackedDirectories.get(current)) return true;
   }
   return false;
 }
@@ -2603,6 +2615,7 @@ function ignoredNonDisposablePaths(taskRoot, taskId, selection = []) {
       .split("\0")
       .filter(Boolean);
   });
+  const untrackedDirectories = new Map();
   return ignored
     .filter((relative) => {
       const normalized = relative.replace(/\/$/, "");
@@ -2612,7 +2625,11 @@ function ignoredNonDisposablePaths(taskRoot, taskId, selection = []) {
         normalized.startsWith(`${lifecyclePath}/`)
       )
         return false;
-      return !hasDisposableIgnoredDirectory(taskRoot, normalized);
+      return !hasDisposableIgnoredDirectory(
+        taskRoot,
+        normalized,
+        untrackedDirectories,
+      );
     })
     .sort(compareCodeUnits);
 }
