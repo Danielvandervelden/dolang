@@ -84,6 +84,7 @@ const {
   readReviewScope,
   recordBackendEvidence,
   recoverTaskWorktreeCreate,
+  relocateTaskPaths,
   reopenArchivedTaskWorktree,
   requireManagedWorkspace,
   resolveProjectConfigRoot,
@@ -181,6 +182,7 @@ function usage() {
     "  kernel.cjs inspect --id task-id [--cwd path]",
     "  kernel.cjs resume --id task-id [--cwd path]",
     "  kernel.cjs refresh-base --id task-id --request-json - [--cwd task-root]",
+    "  kernel.cjs relocate-task-paths --request-json - [--cwd integration-root]",
     "  kernel.cjs claim-attempt --id task-id --request-json json|- [--cwd path]",
     "  kernel.cjs complete-attempt --id task-id --request-json json|- [--cwd path]",
     "  kernel.cjs cancel-attempt --id task-id --request-json json|- [--cwd path]",
@@ -394,6 +396,22 @@ function usage() {
     "  authorized (must be true from the user's explicit decision) and summary",
     "  Handoff changes only this task from ready to handed_off after accepted UAT.",
     "  It performs no Git, worktree, tracker, project, cleanup, or delivery integration.",
+    "",
+    "relocate-task-paths after moving a checkout or home directory:",
+    '  From the exact registered integration root, preview {"from":"/old","to":"/new"} (apply omitted or false).',
+    "  Both prefixes must be normalized absolute paths. Inspect files, changes, unchanged paths, skipped and blockers.",
+    "  Run git worktree repair yourself for broken registrations, then preview again. This command never repairs Git.",
+    '  Echo the preview digests exactly as {"from":"/old","to":"/new","apply":{"before":"<sha256>","after":"<sha256>"}}.',
+    "  A record that cannot be proven or safely mapped stays unchanged and is listed under skipped with its code,",
+    "  reason and hint while the rest proceeds: records not bound under from (run again with their own from),",
+    "  already current, pre-lifecycle, invalid or unsupported records, invalid archive manifests, busy tasks,",
+    "  missing or mismatched live registrations, missing or moved refs, and branch tips or archive cleanup heads",
+    "  that do not contain the recorded delivery, cleanup or baseline head. Outside registrations are reported only.",
+    "  Bare true, a wrong integration root or Git directory, stale previews, lock contention and ambiguous copies refuse apply.",
+    "  Typed paths inside the moved integration root change, and the deterministic <root>-<task-id> path only for sibling-layout tasks.",
+    "  External paths, commands, delivery and contract receipts stay unchanged while completed cleanup locators move.",
+    "  An in-root file contract receipt keeps its old identity path, so mint a new receipt after relocation.",
+    "  Each state file is replaced atomically. Live revisions advance once. After partial I/O failure preview again.",
     "",
     "refresh-base request JSON fields:",
     "  base_ref (an explicitly selected, locally available descendant commit or ref) and authorized: true (explicit local refresh only).",
@@ -699,6 +717,13 @@ function run(argv = process.argv.slice(2)) {
 
   if (command === "resume") {
     return deriveTaskResume({ cwd, taskId: options.id });
+  }
+
+  if (command === "relocate-task-paths") {
+    return relocateTaskPaths({
+      cwd,
+      request: parseDataArgument(options.request_json, "--request-json"),
+    });
   }
 
   if (command === "refresh-base") {

@@ -3671,6 +3671,27 @@ function validateBaseRefreshState(state) {
   if (prior && !baseMatches(prior.new_workspace, state.workspace)) invalid();
 }
 
+// Relocation consumes historical locators that ordinary state reads leave opaque.
+function validateRefreshInvalidation(state, record) {
+  const saved = record.invalidated;
+  const identity = {
+    taskId: state.task_id,
+    epoch: record.epoch,
+    namespace: record.epoch === 1 ? "legacy" : `epoch-${record.epoch}`,
+  };
+  if (saved.approved_scope !== null)
+    validateReviewScope(saved.approved_scope, identity);
+  if (saved.repair_anchor !== null)
+    validateRepairAnchor(saved.repair_anchor, identity);
+  if (saved.verification !== null) {
+    validateVerification({
+      ...pendingVerification(),
+      epoch_counter: saved.verification?.number,
+      current: saved.verification,
+    });
+  }
+}
+
 function needsBaseRefreshReview(state) {
   const refresh = state.base_refreshes?.at(-1);
   if (!refresh) return false;
@@ -6415,6 +6436,7 @@ module.exports = {
   revisionArtifactIdentity,
   taskDirectory,
   transitionTask,
+  validateRefreshInvalidation,
   validateState,
   validateStoredState,
   writeLockedTaskState,
