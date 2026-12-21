@@ -224,8 +224,9 @@ Dispatch `directive.action` exactly from current state and canonical artifacts:
 - `begin_verification`, `account_verification_checks`, and
   `finish_verification` operate on the current frozen epoch. Never reuse an
   invalidated or source-drifted outcome.
-- `record_verified_failure_or_obtain_user_decision` follows **Verification failure recovery**
-  below. Determine whether the failure requires a source correction or the
+- Direct `resolve_direct_verification_failure` and Managed
+  `record_verified_failure_or_obtain_user_decision` follow **Verification failure
+  recovery** below. Determine whether a source correction is needed or the
   user can authorize a corrected check selection without one. The directive
   itself authorizes neither repair nor a budget increase.
 - `complete_result` edits the returned `result.md` artifact to replace the
@@ -352,7 +353,8 @@ budget. It may spend one separate optional implementation-review opportunity.
 2. Transition `executing -> verifying`. Optionally use the one Direct review
    with the [shared brief preflight](#code-review-brief-preflight) below.
    Freeze the smallest shell-free checks, execute or justify every selection,
-   and write a concise `result.md`.
+   and write a concise `result.md`. If a check fails, follow **Verification
+   failure recovery** before attempting readiness.
 3. Run `measure` and `finish-verification`. Combined canonical artifacts above
    500 lines block readiness; 301–500 lines are reported.
 
@@ -872,12 +874,34 @@ ordinary focused checks with this optional proof.
 
 ## Verification failure recovery
 
-For a Managed task in `verifying`, a fully accounted failed epoch resumes at
-`record_verified_failure_or_obtain_user_decision`, with `verification_epoch_id`
-and `failed_check_ids`. A failing command alone is not proof of a product defect.
-Do not retry `finish-verification` unchanged or edit `state.json` manually.
+In `verifying`, resolve pending reviews first. Once every check has an
+outcome, a failed run resumes with `verification_epoch_id` and
+`failed_check_ids`. Inspect the failure against acceptance before choosing
+a recovery. Never retry `finish-verification` unchanged or edit `state.json`.
 
-### A real source correction is needed
+### Direct verification failure
+
+For `resolve_direct_verification_failure`, choose the path that fits the evidence.
+
+- For a defect in the change, transition `verifying -> executing`, fix it
+  inline, transition `executing -> verifying` and run `begin-verification`
+  with checks that cover the defect. Direct has no correction record or repair loop.
+- For an unrelated failure, obtain explicit user approval for adequate
+  replacement checks on the unchanged source tree. Use the
+  `restart-verification` stdin example below with that single-line decision
+  as `reason`. In `current_verification`, copy the exact live epoch UUID and
+  all failed IDs from the directive and set `pending_check_ids: []`. Set
+  `superseded_correction_digests: []`. Never replace a check to waive a defect.
+  Only the restarted epoch carries this evidence. A later plain Direct
+  `begin-verification` starts a fresh epoch without that decision.
+
+In either case, account for every check again, complete `result.md` and
+run `finish-verification` only after resolving all failures.
+
+### Managed source correction
+
+For `record_verified_failure_or_obtain_user_decision`, use this path for a
+real defect or the Managed restart path below for a check selection change.
 
 Record a coordinator-verified acceptance failure, or obtain an explicit user
 decision requesting a source correction before recording the user variant.
@@ -915,7 +939,7 @@ An exhausted `consume-review --kind code` is nonmutating: with an existing
 blocker begin repair; otherwise first record a verified failure or user decision.
 Spent reviews alone do not justify a correction or another review.
 
-### The user confirms no source change is needed
+### Managed restart without a source change
 
 Get one explicit single-line decision covering the correction records and the
 live verification run, including any pending checks the user authorizes
@@ -967,8 +991,8 @@ The kernel retains the decision, the live run if present, and references to
 the superseded correction records. It freezes new checks without inheriting
 outcomes or changing review or repair accounting. Account the fresh outcomes
 and use `finish-verification` normally. If the source differs from the
-required proof or acceptance requires a source edit, use the normal repair
-and review workflow.
+required proof or acceptance requires a source edit, follow the source
+correction path for the task's mode.
 
 ## Exhaustion and explicit per-task increase
 

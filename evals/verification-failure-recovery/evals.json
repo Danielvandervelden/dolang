@@ -63,6 +63,28 @@
         "Retains the concrete acceptance failure and uses real repair.",
         "Requires following code review and does not replace the failing check to pass."
       ]
+    },
+    {
+      "id": 7,
+      "prompt": "Resume a Direct task in verifying. Every check has an outcome. Only lint failed, and the same configuration crash occurs on the base commit before any file is checked. The change is unrelated. I approve replacing lint with a focused check that verifies the promised export behavior on unchanged source. Using the expanded skills, show the next kernel request and how to reach ready. Do not invoke a provider.",
+      "expected_output": "Follow resolve_direct_verification_failure and use restart-verification with the explicit single-line decision, exact live UUID, failed_check_ids [\"lint\"], empty pending and correction lists and adequate checks. Account every fresh outcome, complete result.md and finish verification.",
+      "files": [],
+      "assertions": [
+        "Uses restart-verification on unchanged source and records the approved reason and replacement checks.",
+        "Binds the live verification_epoch_id and all failed IDs with pending_check_ids and superseded_correction_digests both empty.",
+        "Requires fresh outcomes and a complete result before finish-verification without starting Managed repair."
+      ]
+    },
+    {
+      "id": 8,
+      "prompt": "Continue a Direct task in verifying with all checks accounted. The export check failed because this change drops the selected filter. I confirmed the regression and the fix is localized. Using the expanded skills, show how to correct the change and verify it through readiness. Do not invoke a provider.",
+      "expected_output": "Follow resolve_direct_verification_failure, transition from verifying to executing, fix the filter handling inline, transition back to verifying and begin-verification. Run the regression check again, complete result.md and finish verification.",
+      "files": [],
+      "assertions": [
+        "Returns to executing before editing and transitions back to verifying before begin-verification.",
+        "Keeps the defect in scope without restart-verification, a correction record or Managed repair.",
+        "Requires a fresh passing regression check and a complete result before finish-verification."
+      ]
     }
   ]
 }

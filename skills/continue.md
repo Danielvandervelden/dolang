@@ -249,6 +249,18 @@ promotion, or a base refresh invalidates outcomes. If resume returns
 `stop_owned_uat_server`, stop only that verified root/tree with its token before
 handoff. A missing or replaced listener does not clear a live owned root.
 
+For Direct `verifying` work, `resolve_direct_verification_failure` means every
+check has an outcome and at least one failed. Pending Direct review comes first.
+For a real defect, transition `verifying -> executing`, fix it inline, then
+transition `executing -> verifying` and run `begin-verification`. For an
+unrelated failure on unchanged source, obtain explicit user approval for
+adequate replacement checks. Use the task skill's `restart-verification`
+stdin example with the single-line decision, exact live `verification_epoch_id`,
+all `failed_check_ids`, `pending_check_ids: []` and
+`superseded_correction_digests: []`.
+Never waive a defect, start Direct repair or retry finish unchanged. Account
+for fresh outcomes and complete `result.md` before `finish-verification`.
+
 For Managed `verifying` work, `record_verified_failure_or_obtain_user_decision`
 means the current epoch has all outcomes and at least one failure. Follow the
 task skill's **Verification failure recovery**: verify the concrete acceptance
