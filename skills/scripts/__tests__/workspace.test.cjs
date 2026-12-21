@@ -1321,6 +1321,50 @@ if (args[2] === "noisy" || (args[2] === "diff" && args[3] === "--binary")) {
     cleanupTaskWorktree({ cwd: root, taskId, destructive: false });
   });
 
+  test("safe cleanup accepts ignored Python cache directories but refuses files and symlinks", () => {
+    fs.mkdirSync(path.join(root, "pkg", "sub"), { recursive: true });
+    fs.writeFileSync(path.join(root, "pkg", "__init__.py"), "");
+    fs.writeFileSync(path.join(root, "pkg", "sub", "__init__.py"), "");
+    fs.writeFileSync(
+      path.join(root, ".gitignore"),
+      "__pycache__\n.pytest_cache\n.ruff_cache\n.mypy_cache\n.env\n",
+    );
+    git("add", ".gitignore", "pkg");
+    git("commit", "-m", "test: track nested Python packages and ignore caches");
+    const taskId = "python-caches";
+    const { task_root: cwd } = createDirectWorktree(taskId);
+    abandonTask({ cwd, taskId, authorized: true, reason: "Fixture complete." });
+    const options = { cwd: root, taskId, destructive: false };
+    const env = path.join(cwd, ".env");
+    const file = path.join(cwd, ".pytest_cache");
+    const link = path.join(cwd, ".ruff_cache");
+    fs.writeFileSync(env, "MODE=test\n");
+    fs.writeFileSync(file, "preserve me\n");
+    fs.symlinkSync("pkg", link);
+
+    assert.throws(() => cleanupTaskWorktree(options), {
+      code: "TASK_WORKTREE_IGNORED_CONTENT",
+      details: { paths: [".env", ".pytest_cache", ".ruff_cache"] },
+    });
+    assert.equal(fs.readFileSync(env, "utf8"), "MODE=test\n");
+    assert.equal(fs.readFileSync(file, "utf8"), "preserve me\n");
+    assert.equal(fs.readlinkSync(link), "pkg");
+
+    for (const blocker of [env, file, link]) fs.unlinkSync(blocker);
+    for (const cache of [
+      "pkg/__pycache__",
+      "pkg/sub/__pycache__",
+      ".pytest_cache",
+      ".ruff_cache",
+      ".mypy_cache",
+    ]) {
+      fs.mkdirSync(path.join(cwd, cache));
+      fs.writeFileSync(path.join(cwd, cache, "entry"), "generated\n");
+    }
+    assert.equal(cleanupTaskWorktree(options).cleaned, true);
+    assert.equal(fs.existsSync(cwd), false);
+  });
+
   for (const scenario of [
     "do-symlink",
     "container-symlink",

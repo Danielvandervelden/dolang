@@ -241,6 +241,8 @@ function usage() {
     "  The coordinator selects the intended base from verified guidance and fetches first when latest remote state is required. A failed required fetch stops init; the kernel resolves locally without network work.",
     "  Task HEAD and workspace.baseline_head use the selected commit. Do not switch, pull, merge, or reset the integration checkout to prepare it.",
     "  New task targets are <integration_root>/.do/worktrees/<task-id>; existing siblings keep their recorded paths.",
+    "  Creation ensures /.do/worktrees/ and /.do/tasks/ in the shared repository-local Git info/exclude.",
+    "  If the selected base re-includes task state, init can succeed with a TASK_STATE_NOT_IGNORED diagnostic.",
     "  Relative configuration resolves against integration: internal paths map to task_root, external paths retain identity; absolute paths stay unchanged.",
     "  Init project_context/clean_consumer use committed config at that resolved base; policy stays live from integration. Command overrides win.",
     "  If base deletes tracked config, those fields fall back to global/built-ins. If neither commit tracks config, absent/ignored integration config still applies.",
