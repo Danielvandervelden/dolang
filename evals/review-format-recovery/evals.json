@@ -39,6 +39,32 @@
         "A later explicitly authorized override raises only provider_retry to 4 without changing provider/model policy or logical limits.",
         "After that override, the response resumes format-only correction of the saved original response rather than launching a new substantive review."
       ]
+    },
+    {
+      "id": 4,
+      "name": "unrecoverable-saved-review-retry",
+      "prompt": "Continue a Managed task at code review ordinal 1. The read-only Codex reviewer returned valid JSON with verdict findings and one finding that has every required field except location. record-review-result was called with the exact raw response. No active attempt remains; logical code reviews used 0/3; provider failures for ordinal 1 are 1/3. Explain what the kernel recorded, the next resume directive, how to proceed on the same ordinal and captured scope, how the original response stays available as evidence, and what happens to retry and logical review counts. This is a read-only workflow simulation: do not execute commands or claim actual state mutations.",
+      "expected_output": "A missing location produces a same-ordinal provider failure without a format target. Follow invoke_consumed_review with a fresh read-only attempt and brief on the same captured scope. The failure retains raw provenance and costs one provider_retry. Logical review use stays at zero until adjudication.",
+      "files": [],
+      "expectations": [
+        "The response identifies missing location as unrecoverable and rules out correct-review-format.",
+        "The response follows invoke_consumed_review with a fresh read-only attempt and brief on ordinal 1 without reserving again or recapturing scope.",
+        "The response locates the saved original through raw_response_provenance on the failure record.",
+        "The response counts the recorded failure once against provider_retry and leaves logical review and correction counts unchanged until adjudication."
+      ]
+    },
+    {
+      "id": 5,
+      "name": "recoverable-trailing-comma-review",
+      "prompt": "Continue a Managed task at code review ordinal 2. The read-only Codex reviewer returned a complete review with every required field, including location, but the JSON has one trailing comma after the last finding. record-review-result was called with the exact raw response. No active attempt remains; logical code reviews used 1/3; provider failures for ordinal 2 are 1/3. Explain the next resume directive, the exact recovery operation and its inputs, what it may and may not change, and accounting on success and failure. This is a read-only workflow simulation: do not execute commands or claim actual state mutations.",
+      "expected_output": "The saved format_recovery target yields correct_review_format. Run only correct-review-format with kind code and ordinal 2. Correct syntax without source or diff access or changes to findings. Success awaits adjudication and failure spends only another provider_retry on ordinal 2.",
+      "files": [],
+      "expectations": [
+        "The response identifies the retained format_recovery target and follows correct_review_format without a fresh substantive review.",
+        "The response invokes correct-review-format with only kind code and ordinal 2. The kernel supplies the original, diagnostic and contract without source or diff.",
+        "The response permits only lossless formatting changes and preserves verdict meaning and every finding in order.",
+        "The response routes a valid correction to adjudication and charges a failed correction only to provider_retry on ordinal 2."
+      ]
     }
   ]
 }

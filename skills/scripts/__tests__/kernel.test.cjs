@@ -161,6 +161,14 @@ describe("vNext kernel CLI", () => {
       );
       assert.match(result.stdout, /response \(exact provider response text\)/);
       assert.match(result.stdout, /response is the complete raw transport/);
+      assert.match(
+        result.stdout,
+        /If patch elision is insufficient, configured project documents .*largest first .*exact read-only copies .*reviews\//,
+      );
+      assert.match(
+        result.stdout,
+        /Managed code review .*only for recoverable originals/,
+      );
       assert.match(result.stdout, /correct-review-format takes only/);
     }
     assert.equal(fs.existsSync(path.join(root, ".do")), false);

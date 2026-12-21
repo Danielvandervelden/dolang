@@ -202,6 +202,82 @@ function assertElidedPatch(brief, original) {
   return displayPath;
 }
 
+function recordMissingLocation(t, mode) {
+  const { cwd, git } = setupReviewRepository(t, mode);
+  git("commit", "--allow-empty", "-m", "test: baseline");
+  const review = captureTestReview(cwd, mode, () => {
+    fs.writeFileSync(path.join(cwd, "export.cjs"), "module.exports = 1;\n");
+  });
+  const attempt = review.claimReview();
+  const response = JSON.stringify({
+    verdict: "findings",
+    findings: [
+      {
+        proposed_severity: "blocking",
+        failure_kind: "runtime_contract",
+        acceptance_criterion: "Export the current count.",
+        evidence: "The export is constant.",
+        reachable_state: "The count changes.",
+        observable_outcome: "The export stays at one.",
+        correction: "Read the current count.",
+      },
+    ],
+  }) + "\n";
+  const recorded = recordReviewProviderResult({
+    ...review.options,
+    kind: mode === "direct" ? "direct_code" : "code",
+    ordinal: attempt.ordinal,
+    attemptId: attempt.attempt_id,
+    fence: attempt.attempt_fence,
+    response,
+  });
+  return { ...review, recorded, response };
+}
+
+test("retries a Managed finding missing location on the frozen scope and retains the original", (t) => {
+  const { options, reviews, scope, claimReview, recorded, response } =
+    recordMissingLocation(t, "managed");
+  assert.equal(recorded.provider_failure.error_code, "INVALID_REVIEW_OUTPUT");
+  const { directive, reviews: budgets } = deriveTaskResume(options);
+  assert.equal(directive.action, "invoke_consumed_review");
+  assert.match(directive.guidance, /fresh read-only attempt/);
+  assert.equal(directive.ordinal, 1);
+  assert.equal(directive.provider_failures.length, 1);
+  assert.equal(budgets.pending_adjudication.format_recovery, undefined);
+  assert.equal(budgets.code_review.used, 0);
+  assert.equal(budgets.repair.used, 0);
+
+  const retry = claimReview();
+  const brief = runKernel(options.cwd, "brief", [], retry);
+  assert.equal(brief.status, 0, brief.stderr);
+  assert.ok(brief.stdout.includes(fs.readFileSync(scope.patch_path, "utf8")));
+  const review = { ...options, kind: "code", ordinal: retry.ordinal };
+  recordReviewProviderResult({
+    ...review,
+    attemptId: retry.attempt_id,
+    fence: retry.attempt_fence,
+    response: '```json\n{"verdict":"approved","findings":[]}\n```',
+  });
+  assert.equal(deriveTaskResume(options).directive.action, "adjudicate_review");
+  const { state } = recordReviewAdjudication({ ...review, blockers: [] });
+  assert.equal(state.reviews.code_review.used, 1);
+  assert.deepEqual(state.reviews.latest_approved_scope, scope);
+  const [archive] = state.reviews.provider_failures;
+  assert.deepEqual(archive.failures, [recorded.provider_failure]);
+  const raw = archive.failures[0].raw_response_provenance;
+  const bytes = fs.readFileSync(path.join(reviews, raw.artifact));
+  assert.deepEqual(bytes, Buffer.from(response));
+  assert.equal(createHash("sha256").update(bytes).digest("hex"), raw.sha256);
+});
+
+test("Direct keeps a format target for a finding missing location", (t) => {
+  const { recorded } = recordMissingLocation(t, "direct");
+  assert.deepEqual(
+    recorded.state.direct_review.format_recovery.original,
+    recorded.provider_failure.raw_response_provenance,
+  );
+});
+
 test("elides patches before copying only the largest required project document", (t) => {
   const { cwd, git } = setupReviewRepository(t, "managed");
   const database = path.join(cwd, "database.md");

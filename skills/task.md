@@ -192,8 +192,10 @@ Dispatch `directive.action` exactly from current state and canonical artifacts:
 - `adjudicate_review` reads the persisted structured provider result and current
   evidence, then records coordinator adjudication without rerunning a provider.
 - `invoke_consumed_review` also retries the same reserved ordinal after a
-  transport failure with no saved review content. It never consumes a logical review/correction or
-  clears carried blockers by itself.
+  transport failure with no saved review content or an unrecoverable Managed
+  code review. Claim a fresh read-only attempt and rebuild the brief. Reuse
+  any captured scope. Never reserve again or recapture that scope. A retry
+  preserves logical counts and carried blockers.
 - `correct_review_format` runs `correct-review-format` with only the returned
   `kind` and `ordinal`. Do not claim an attempt or spawn a substantive reviewer:
   this operation claims its own exact read-only attempt and uses the saved
@@ -402,8 +404,8 @@ do_task brief --request-json - <<'DO_CONTEXT_REQUEST'
 DO_CONTEXT_REQUEST
 ```
 
-For review roles include the exact reserved `ordinal`. Before a Managed code
-review, run `capture-review-scope`. The brief builder verifies its immutable
+For review roles include the exact reserved `ordinal`. Run `capture-review-scope`
+once per Managed code review ordinal. The brief builder verifies its immutable
 patch and changed-file artifacts. Direct uses the trees and file list frozen
 by `begin-direct-review`. Neither accepts caller-authored diffs or file lists.
 Briefs include repository instructions and only the validated project-context
@@ -525,8 +527,19 @@ removed or changed. Classify every stored finding and adjudicate it normally.
 Approval wording and advisory severity cannot hide concrete blocker candidates.
 An empty `findings` verdict is contradictory and never becomes approval.
 
-If the returned state contains a pending `format_recovery` target and no valid
-`provider_result`, run only this format correction, even for a native result:
+After `record-review-result`, follow the returned state or run `resume`.
+Never resubmit a recorded failure. Each failure spends one `provider_retry`
+on the reserved ordinal. Respect exhaustion before retrying.
+
+- An unrecoverable Managed code review (such as a finding missing `location`)
+  has no `format_recovery` target. The failure's `raw_response_provenance`
+  references the immutable original and its digest. Follow
+  `invoke_consumed_review` for a fresh read-only review on the same ordinal
+  and captured scope.
+- A recoverable Managed code review (such as a complete review with a trailing
+  comma) retains a target. Plan and Direct reviews keep a target for every
+  invalid nonblank response. With a target and no valid `provider_result`,
+  follow `correct_review_format` and run only this operation, even for native output.
 
 ```bash
 do_task correct-review-format --id "$DO_TASK_ID" --request-json - <<'DO_REVIEW_FORMAT'
@@ -546,15 +559,12 @@ an unsuccessful correction retains the original target and increments the
 same-ordinal provider failure count without consuming a logical review or correction.
 
 Required planning/execution/correction provider failures use `block-provider`.
-Review provider failures use `record-review-result` with `failure`; they are
-audited against the same ordinal without consuming a logical review.
-After the third same-ordinal failure, the only allowed recovery is an explicit
-reasoned increase of `budget: "provider_retry"` through `raise-review-limit`.
-Cold resume returns `correct_review_format` for a saved malformed result,
-`invoke_consumed_review` for a transport-only failure, and `await_limit_override`
-at Managed exhaustion. A retry-limit increase resumes formatting the same
-original, never a full review. Optional Direct exhaustion instead spends its
-one opportunity as `provider_unavailable`; a limit increase cannot reopen it.
+At Managed exhaustion, stop at `await_limit_override`. Only an explicit
+reasoned increase of `budget: "provider_retry"` through `raise-review-limit`
+allows another attempt. Run `resume` again on the same ordinal. A saved target
+still requires format correction. Without one, follow `invoke_consumed_review`.
+Optional Direct exhaustion spends its one opportunity as `provider_unavailable`.
+A limit increase cannot reopen it.
 An active attempt always resumes its exact owner; never launch a replacement.
 The task's persisted reviewer provider/model policy does not change, and there
 is no per-attempt reviewer-provider or model override command.
@@ -680,9 +690,8 @@ do_task consume-review --id "$DO_TASK_ID" --kind plan
 
 3. Claim the review attempt and persist its complete provider response before
    classification. A provider failure uses `failure` instead of `response`;
-   invalid response JSON is preserved with a same-ordinal failure and a
-   format-only target rather than an invented verdict. Inspect the recorder's
-   returned state; do not adjudicate until a valid result exists:
+   invalid nonblank plan responses retain a format-only target. Follow the
+   recorder's returned state and adjudicate only a valid result.
 
 ```bash
 do_task record-review-result --id "$DO_TASK_ID" --request-json - <<'DO_REVIEW_RESULT'
@@ -809,9 +818,10 @@ push, force-push, open a PR, or deliver.
 After explicit approval, transition to `executing`, invoke a fresh executioner,
 have it perform its single bounded final pass, and complete its exact attempt.
 Only then transition to `verifying` and run focused checks. Consume a code
-review and capture its initial scoped diff before invoking it. Persist its
-strict provider result and adjudicate it exactly as above using `kind: "code"`;
-the runtime writes `reviews/code-N.md` only after adjudication.
+review and capture its initial scoped diff before invoking it. Record the
+response using `kind: "code"` and follow the recovery rules above on failure.
+Adjudicate only a valid provider result. The runtime writes `reviews/code-N.md`
+only after adjudication.
 
 The executor reads the plan's cited pattern sources before editing and returns
 new material architectural alternatives to the coordinator before implementing

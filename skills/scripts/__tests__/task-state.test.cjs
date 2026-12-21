@@ -1522,14 +1522,30 @@ describe("vNext task state", () => {
     }
   });
 
-  test("exhausts format retries without resolving ambiguity or contradictory empty findings", () => {
-    for (const response of [
-      '{"verdict":"pass","findings":[]}\n{"verdict":"pass","findings":[]}',
-      '{"verdict":"findings","findings":[]}',
+  test("plan review retains format recovery even when the original lacks recoverable substance", () => {
+    for (const [taskId, response] of [
+      [
+        "ambiguous-review",
+        '{"verdict":"pass","findings":[]}\n{"verdict":"pass","findings":[]}',
+      ],
+      ["empty-findings", '{"verdict":"findings","findings":[]}'],
+      [
+        "missing-evidence",
+        JSON.stringify({
+          verdict: "findings",
+          findings: [
+            {
+              proposed_severity: "blocking",
+              failure_kind: "acceptance",
+              acceptance_criterion: "Preserve filters.",
+              reachable_state: "Export a filtered list.",
+              observable_outcome: "All rows appear.",
+              correction: "Pass filters to the export.",
+            },
+          ],
+        }),
+      ],
     ]) {
-      const taskId = response.includes("\n")
-        ? "ambiguous-review"
-        : "empty-findings";
       createTask({
         cwd: root,
         taskId,
@@ -1556,6 +1572,7 @@ describe("vNext task state", () => {
       });
       const target =
         recorded.state.reviews.pending_adjudication.format_recovery;
+      assert.ok(target);
       for (let index = 0; index < 2; index++) {
         recorded = correctReviewFormat(
           { cwd: root, taskId, kind: "plan", ordinal: 1 },

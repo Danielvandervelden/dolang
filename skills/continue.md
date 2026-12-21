@@ -202,7 +202,19 @@ approval. A stored provider failure never advances logical review or clears
 carried blockers. `resume_consumed_replan` or
 `resume_consumed_repair` continues the already-spent correction. A Managed
 reopen or failed UAT follows the same repair-plus-fresh-code-review contract.
-`correct_review_format` takes precedence for a saved malformed review. Follow
+
+Follow the recorded state after `record-review-result` or cold resume. Never
+resubmit a recorded failure. An unrecoverable Managed code review (such as a
+finding missing `location`) spends one `provider_retry` without creating a
+`format_recovery` target. The failure's `raw_response_provenance` retains the
+original artifact reference and digest. Follow `invoke_consumed_review` for
+a fresh read-only attempt and brief on the same ordinal and captured scope.
+Never reserve again or recapture that scope.
+
+A recoverable Managed code review (such as a complete review with a trailing
+comma) retains a target. Plan and Direct reviews keep a target for every
+invalid nonblank response. With a target and no valid provider result,
+`correct_review_format` is the only retry. Follow
 the task skill's `correct-review-format` operation with only its `kind` and
 `ordinal`; the kernel claims the read-only attempt and reads the original.
 Do not respawn a substantive reviewer, rebuild its source/diff brief, manually
@@ -212,8 +224,10 @@ then verifies lossless fidelity. Read the returned state: valid stored results
 go to adjudication; failures retain the original target and consume only the
 same `provider_retry` allowance. `findings` with an empty list cannot be changed
 to approval. Advisory-only approval is normalized without losing findings.
-At Managed exhaustion, report `await_limit_override`; an explicit reasoned
-increase resumes format correction of the same original. Direct exhaustion is
+At Managed exhaustion, stop at `await_limit_override`. After an explicit
+reasoned `provider_retry` increase, run `resume` again on the same ordinal.
+With a target, correct the same original. Without one, follow
+`invoke_consumed_review`. Direct exhaustion is
 the spent `provider_unavailable` opportunity and cannot be reopened by a limit
 increase. An active attempt keeps its exact owner and prevents replacement.
 If a delivered task was cleaned, `reopen-managed` first validates and restores

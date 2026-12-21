@@ -465,6 +465,69 @@ describe("vNext cold resume", () => {
     assert.equal(resumed.directive.provider_failures.length, 1);
   });
 
+  function pendingCodeReview(taskId) {
+    const options = { cwd: root, taskId };
+    const created = createReadyContract(root, taskId);
+    writePlan(created.directory);
+    advanceToVerification(root, taskId);
+    const { ordinal } = consumeReview({ ...options, kind: "code" });
+    const review = { ...options, kind: "code", ordinal };
+    function record(response) {
+      const { attempt } = claimAttempt({
+        ...options,
+        role: "code_review",
+        provider: "claude",
+        access: "read",
+      });
+      return recordReviewProviderResult({
+        ...review,
+        attemptId: attempt.id,
+        fence: attempt.fence,
+        response,
+      });
+    }
+    return { options, review, record };
+  }
+
+  test("a complete Managed code review with a trailing comma resumes only format correction", () => {
+    const { options, review, record } = pendingCodeReview("code-format");
+    record('{"verdict":"approved","findings":[],}');
+    const { directive } = deriveTaskResume(options);
+    assert.equal(directive.action, "correct_review_format");
+    assert.match(directive.guidance, /only correct-review-format/);
+    assert.ok(directive.format_recovery);
+    correctReviewFormat(review, {
+      spawn: () => ({
+        status: 0,
+        stdout: JSON.stringify({
+          structured_output: { verdict: "approved", findings: [] },
+        }),
+      }),
+    });
+    const done = deriveTaskResume(options);
+    assert.equal(done.directive.action, "adjudicate_review");
+    assert.equal(done.directive.provider_result.verdict, "approved");
+    assert.equal(done.directive.provider_failures.length, 1);
+    assert.equal(done.reviews.code_review.used, 0);
+  });
+
+  test("unrecoverable Managed code reviews exhaust only the same ordinal's provider retries", () => {
+    const { options, record } = pendingCodeReview("code-retry-limit");
+    const { provider_retry, code_review, repair } =
+      readTask(options).state.reviews;
+    for (let i = 0; i < provider_retry.limit; i++) {
+      record('{"verdict":"findings","findings":[]}');
+    }
+    const { directive, reviews } = deriveTaskResume(options);
+    assert.equal(directive.action, "await_limit_override");
+    assert.equal(directive.blocker.type, "provider_retry_exhaustion");
+    assert.equal(directive.blocker.used, provider_retry.limit);
+    assert.equal(reviews.pending_adjudication.ordinal, 1);
+    assert.equal(reviews.pending_adjudication.format_recovery, undefined);
+    assert.deepEqual(reviews.code_review, code_review);
+    assert.deepEqual(reviews.repair, repair);
+  });
+
   test("cold resume retains format recovery across ownership, exhaustion and an explicit retry increase", () => {
     const taskId = "resume-format";
     const created = createReadyContract(root, taskId);
