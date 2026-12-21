@@ -41,11 +41,13 @@ const {
   cleanupTaskWorktree,
   createTaskWorktree,
   inspectWorkspace,
+  readReviewScope,
   recoverTaskWorktreeCreate,
   reopenArchivedTaskWorktree,
   resolveProjectConfigRoot,
   resolveRepositoryTask,
   resolveWorkspaceIdentity,
+  runGitRaw,
   verifyDeliveryEvidence,
   VNextWorkspaceError,
 } = require("../workspace.cjs");
@@ -420,6 +422,199 @@ describe("vNext immutable Git workspace", () => {
     const repairPatch = fs.readFileSync(repairScope.patch_path, "utf8");
     assert.match(repairPatch, /repaired task value/);
     assert.doesNotMatch(repairPatch, /task-owned\.txt/);
+  });
+
+  function reserveCodeScope() {
+    const options = { cwd: root, taskId: "review-patch" };
+    createTask({
+      ...options,
+      title: "Review patch",
+      goal: "Review the exact Git output.",
+      mode: "managed",
+      workspace: captureWorkspaceBaseline(options),
+    });
+    advanceToVerification(options.taskId);
+    consumeReview({ ...options, kind: "code" });
+    return options;
+  }
+
+  test("captures, briefs and adjudicates a patch above 64 MiB", async () => {
+    const options = reserveCodeScope();
+    const block = `${"x".repeat(1023)}\n`.repeat(1024);
+    for (let i = 0; i < 64; i++) {
+      fs.writeFileSync(path.join(root, `generated-${i}.txt`), block);
+    }
+    const { scope } = captureReviewScope(options);
+    const expected = path.join(root, ".git", "expected.patch");
+    const fd = fs.openSync(expected, "wx");
+    try {
+      const diff = spawnSync(
+        "git",
+        [
+          "-C",
+          root,
+          "diff",
+          "--binary",
+          "--full-index",
+          "--find-renames",
+          scope.base_tree,
+          scope.final_tree,
+          "--",
+        ],
+        { stdio: ["ignore", fd, "pipe"] },
+      );
+      assert.equal(diff.status, 0, diff.stderr.toString());
+    } finally {
+      fs.closeSync(fd);
+    }
+    const size = fs.statSync(expected).size;
+    assert.ok(size > 64 * 1024 * 1024);
+    assert.equal(fs.statSync(scope.patch_path).size, size);
+    for (const file of [expected, scope.patch_path]) {
+      const hash = crypto.createHash("sha256");
+      for await (const chunk of fs.createReadStream(file)) hash.update(chunk);
+      assert.equal(hash.digest("hex"), scope.patch_digest);
+    }
+    const { attempt } = claimAttempt({
+      ...options,
+      role: "code_review",
+      provider: "claude",
+      access: "read",
+    });
+    const brief = spawnSync(
+      process.execPath,
+      [path.join(__dirname, "../kernel.cjs"), "brief", "--request-json", "-"],
+      {
+        cwd: root,
+        encoding: "utf8",
+        input: JSON.stringify({
+          role: "code_review",
+          task_id: options.taskId,
+          ordinal: scope.ordinal,
+          attempt_id: attempt.id,
+          attempt_fence: attempt.fence,
+        }),
+      },
+    );
+    assert.equal(brief.status, 0, brief.stderr);
+    assert.match(brief.stdout, /Patch elided/);
+    const review = { kind: "code", ordinal: scope.ordinal };
+    recordReviewProviderResult({
+      ...options,
+      ...review,
+      attemptId: attempt.id,
+      fence: attempt.fence,
+      response: '{"verdict":"approved","findings":[]}',
+    });
+    const { state } = refreshKernel(options, "adjudicate-review", {
+      ...review,
+      blockers: [],
+    });
+    assert.equal(
+      state.reviews.latest_approved_scope.patch_digest,
+      scope.patch_digest,
+    );
+  });
+
+  test("bounds Git failures and retries a partial or conflicting capture without deleting existing evidence", () => {
+    const options = reserveCodeScope();
+    fs.writeFileSync(path.join(root, "dirty.txt"), "review me\n");
+    const reviews = path.join(readTask(options).directory, "reviews");
+    const original = fs.readdirSync(reviews);
+    const refs = git("for-each-ref");
+    const pending = readTask(options).state.reviews.pending_adjudication;
+    function assertRetryable() {
+      assert.deepEqual(
+        readTask(options).state.reviews.pending_adjudication,
+        pending,
+      );
+      assert.equal(git("for-each-ref"), refs);
+      assert.deepEqual(fs.readdirSync(reviews), original);
+    }
+
+    const bin = fs.mkdtempSync(path.join(root, ".git", "capture-git-"));
+    const realGit = spawnSync("sh", ["-c", "command -v git"], {
+      encoding: "utf8",
+    }).stdout.trim();
+    fs.writeFileSync(
+      path.join(bin, "git"),
+      `#!${process.execPath}
+const args = process.argv.slice(2);
+if (args[2] === "noisy" || (args[2] === "diff" && args[3] === "--binary")) {
+  process.stdout.write("partial".repeat(4096) + "stdout end");
+  if (args[2] === "diff") process.stderr.write("\\x01".repeat(10000) + "stderr end");
+  process.exitCode = 23;
+} else {
+  process.exit(require("node:child_process").spawnSync(
+    ${JSON.stringify(realGit)}, args, { stdio: "inherit" },
+  ).status ?? 1);
+}
+`,
+      { mode: 0o700 },
+    );
+    const env = { PATH: `${bin}${path.delimiter}${process.env.PATH}` };
+    const failure = refreshKernel(
+      options,
+      "capture-review-scope",
+      null,
+      "WORKSPACE_GIT_FAILED",
+      env,
+    );
+    assert.ok(Buffer.byteLength(JSON.stringify(failure, null, 2)) < 8000);
+    assert.equal(failure.details.status, 23);
+    assert.match(failure.details.cause, /stderr end$/);
+    assertRetryable();
+    assert.throws(
+      () => runGitRaw(root, ["noisy"], { env, encoding: null }),
+      (error) =>
+        error.code === "WORKSPACE_GIT_FAILED" &&
+        error.details.status === 23 &&
+        error.details.cause.length <= 512 &&
+        error.details.cause.endsWith("stdout end"),
+    );
+    assert.throws(
+      () => runGitRaw(root, ["noisy"], { env, maxBuffer: 128 }),
+      (error) =>
+        error.code === "WORKSPACE_GIT_FAILED" &&
+        error.details.error_code === "ENOBUFS",
+    );
+
+    const conflict = path.join(reviews, "code-1.files.json");
+    fs.writeFileSync(conflict, "pre-existing evidence");
+    assert.throws(() => captureReviewScope(options), { code: "EEXIST" });
+    assert.equal(fs.readFileSync(conflict, "utf8"), "pre-existing evidence");
+    fs.unlinkSync(conflict);
+    assertRetryable();
+    assert.equal(captureReviewScope(options).scope.ordinal, pending.ordinal);
+  });
+
+  test("rejects a patch byte change even when both bytes decode identically", () => {
+    const options = reserveCodeScope();
+    fs.writeFileSync(path.join(root, "dirty.txt"), "café\n", "latin1");
+    const { scope } = captureReviewScope(options);
+    const raw = runGitRaw(
+      root,
+      [
+        "diff",
+        "--binary",
+        "--full-index",
+        "--find-renames",
+        scope.base_tree,
+        scope.final_tree,
+        "--",
+      ],
+      { encoding: null },
+    ).stdout;
+    assert.deepEqual(fs.readFileSync(scope.patch_path), raw);
+    const request = { ...options, ordinal: scope.ordinal };
+    const { patch } = readReviewScope(request);
+    assert.match(patch, /caf\uFFFD/);
+    raw[raw.indexOf(0xe9)] = 0xe8;
+    assert.equal(raw.toString("utf8"), patch);
+    fs.writeFileSync(scope.patch_path, raw);
+    assert.throws(() => readReviewScope(request), {
+      code: "REVIEW_SCOPE_INVALID",
+    });
   });
 
   test("creates a deterministic isolated task and preserves dirty work until explicit cleanup authority", () => {
