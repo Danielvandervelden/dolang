@@ -5,6 +5,7 @@ const fs = require("fs");
 const os = require("os");
 const path = require("path");
 const { spawnSync } = require("node:child_process");
+const { StringDecoder } = require("node:string_decoder");
 const { SUPPORTED_BACKEND_PROTOCOL } = require("./config.cjs");
 
 const {
@@ -61,6 +62,51 @@ class VNextWorkspaceError extends Error {
   }
 }
 
+function gitOutputTail(output, filePath) {
+  const limit = 512;
+  if (!filePath) return (output || "").slice(-limit).toString().trim();
+  const fd = fs.openSync(filePath, "r");
+  try {
+    const { size } = fs.fstatSync(fd);
+    const tail = Buffer.alloc(Math.min(size, limit));
+    let offset = 0;
+    while (offset < tail.length) {
+      const count = fs.readSync(
+        fd,
+        tail,
+        offset,
+        tail.length - offset,
+        size - tail.length + offset,
+      );
+      if (!count) break;
+      offset += count;
+    }
+    return tail.toString("utf8", 0, offset).trim();
+  } finally {
+    fs.closeSync(fd);
+  }
+}
+
+function gitFailure(cwd, args, result, stdoutPath, stderrPath) {
+  // Leave room for JSON escaping and the repeated path in the CLI response.
+  const location = cwd.slice(-192);
+  return new VNextWorkspaceError(
+    "WORKSPACE_GIT_FAILED",
+    `Git could not verify ${location}`,
+    {
+      path: location,
+      operation: args.join(" ").slice(0, 256),
+      cause:
+        gitOutputTail(result.stderr, stderrPath) ||
+        gitOutputTail(result.stdout, stdoutPath) ||
+        "git failed",
+      status: result.status,
+      error_code: result.error?.code,
+      signal: result.signal,
+    },
+  );
+}
+
 function runGitRaw(cwd, args, options = {}) {
   const result = spawnSync("git", ["-C", cwd, ...args], {
     encoding: options.encoding === undefined ? "utf8" : options.encoding,
@@ -68,17 +114,8 @@ function runGitRaw(cwd, args, options = {}) {
     input: options.input,
     maxBuffer: options.maxBuffer || 64 * 1024 * 1024,
   });
-  if (result.status !== 0 && !options.allowFailure) {
-    throw new VNextWorkspaceError(
-      "WORKSPACE_GIT_FAILED",
-      `Git could not verify ${cwd}`,
-      {
-        path: cwd,
-        operation: args.join(" "),
-        cause: String(result.stderr || result.stdout || "git failed").trim(),
-        status: result.status,
-      },
-    );
+  if ((result.error || result.status !== 0) && !options.allowFailure) {
+    throw gitFailure(cwd, args, result);
   }
   return result;
 }
@@ -773,7 +810,7 @@ function compareCodeUnits(left, right) {
   return left < right ? -1 : left > right ? 1 : 0;
 }
 
-function fileDigest(fullPath) {
+function fileDigest(fullPath, observeChunk) {
   const fd = fs.openSync(fullPath, "r");
   try {
     const hash = crypto.createHash("sha256");
@@ -781,7 +818,9 @@ function fileDigest(fullPath) {
     let size = 0;
     let count;
     while ((count = fs.readSync(fd, buffer, 0, buffer.length, null)) > 0) {
-      hash.update(buffer.subarray(0, count));
+      const chunk = buffer.subarray(0, count);
+      hash.update(chunk);
+      observeChunk?.(chunk);
       size += count;
     }
     return {
@@ -2797,12 +2836,13 @@ function assertTaskExcluded(files, taskId) {
   return excluded;
 }
 
-function writeExclusive(filePath, content) {
-  fs.writeFileSync(filePath, content, {
-    encoding: "utf8",
-    flag: "wx",
-    mode: 0o600,
+function reviewPatchDigest(filePath) {
+  const decoder = new StringDecoder("utf8");
+  let hasContent = false;
+  const digest = fileDigest(filePath, (chunk) => {
+    hasContent ||= /\S/.test(decoder.write(chunk));
   });
+  return hasContent || /\S/.test(decoder.end()) ? digest.sha256 : null;
 }
 
 function captureReviewScope(options) {
@@ -2840,24 +2880,8 @@ function captureReviewScope(options) {
     kind: "task_baseline",
   };
   const finalTree = snapshotVisibleTree(binding.path, options.taskId);
-  const patch = runGit(binding.path, [
-    "diff",
-    "--binary",
-    "--full-index",
-    "--find-renames",
-    base.tree,
-    finalTree,
-    "--",
-  ]);
   const files = changedFiles(binding.path, base.tree, finalTree);
   const excludedTaskPath = assertTaskExcluded(files, options.taskId);
-  if (!patch.trim() || files.length === 0) {
-    throw new VNextWorkspaceError(
-      "EMPTY_REVIEW_SCOPE",
-      "Code review refuses an empty or ambiguous task-owned diff",
-      { base_tree: base.tree, final_tree: finalTree, changed_files: files },
-    );
-  }
   const ordinal = pending.ordinal;
   const identity = revisionArtifactIdentity(
     options.taskId,
@@ -2867,19 +2891,69 @@ function captureReviewScope(options) {
     ordinal,
   );
   const ref = identity.reviewRef;
-  const finalCommit = createSnapshotCommit(
-    binding.path,
-    finalTree,
-    binding.current_head,
-    `do-lang code review ${ordinal} for ${options.taskId}`,
-  );
-  createPrivateRef(binding.path, ref, finalCommit);
-  const patchPath = path.join(task.directory, "reviews", identity.patch);
-  const filesPath = path.join(task.directory, "reviews", identity.changedFiles);
+  const reviews = path.join(task.directory, "reviews");
+  const patchPath = path.join(reviews, identity.patch);
+  const filesPath = path.join(reviews, identity.changedFiles);
   const filesJson = `${JSON.stringify(files, null, 2)}\n`;
+  const staged = path.join(
+    reviews,
+    `.${identity.patch}.${crypto.randomUUID()}.tmp`,
+  );
+  const stderrPath = `${staged}.stderr`;
+  const owned = new Set();
+  let ownedCommit;
+  function withExclusiveFile(filePath, write) {
+    const fd = fs.openSync(filePath, "wx", 0o600);
+    owned.add(filePath);
+    try {
+      return write(fd);
+    } finally {
+      fs.closeSync(fd);
+    }
+  }
   try {
-    writeExclusive(patchPath, patch);
-    writeExclusive(filesPath, filesJson);
+    const args = [
+      "diff",
+      "--binary",
+      "--full-index",
+      "--find-renames",
+      base.tree,
+      finalTree,
+      "--",
+    ];
+    const result = withExclusiveFile(staged, (stdout) =>
+      withExclusiveFile(stderrPath, (stderr) =>
+        spawnSync("git", ["-C", binding.path, ...args], {
+          stdio: ["ignore", stdout, stderr],
+        }),
+      ),
+    );
+    if (result.error || result.status !== 0) {
+      throw gitFailure(binding.path, args, result, staged, stderrPath);
+    }
+    const patchDigest = reviewPatchDigest(staged);
+    if (!patchDigest || files.length === 0) {
+      throw new VNextWorkspaceError(
+        "EMPTY_REVIEW_SCOPE",
+        "Code review refuses an empty or ambiguous task-owned diff",
+        { base_tree: base.tree, final_tree: finalTree, changed_files: files },
+      );
+    }
+    const finalCommit = createSnapshotCommit(
+      binding.path,
+      finalTree,
+      binding.current_head,
+      `do-lang code review ${ordinal} for ${options.taskId}`,
+    );
+    createPrivateRef(binding.path, ref, finalCommit);
+    ownedCommit = finalCommit;
+    fs.linkSync(staged, patchPath);
+    owned.add(patchPath);
+    withExclusiveFile(filesPath, (fd) => fs.writeFileSync(fd, filesJson));
+    for (const temporary of [staged, stderrPath]) {
+      fs.unlinkSync(temporary);
+      owned.delete(temporary);
+    }
     const scope = {
       epoch: epoch.number,
       ordinal,
@@ -2890,12 +2964,9 @@ function captureReviewScope(options) {
       final_tree: finalTree,
       final_snapshot_commit: finalCommit,
       patch_path: patchPath,
-      patch_digest: crypto.createHash("sha256").update(patch).digest("hex"),
+      patch_digest: patchDigest,
       changed_files_path: filesPath,
-      changed_files_digest: crypto
-        .createHash("sha256")
-        .update(filesJson)
-        .digest("hex"),
+      changed_files_digest: sha256(filesJson),
       changed_files: files,
       excluded_task_path: excludedTaskPath,
       captured_at: (options.now || (() => new Date().toISOString()))(),
@@ -2910,15 +2981,16 @@ function captureReviewScope(options) {
     });
     return { directory: task.directory, scope, state };
   } catch (error) {
-    for (const filePath of [patchPath, filesPath]) {
+    let cleanupError;
+    for (const filePath of owned) {
       try {
         fs.unlinkSync(filePath);
       } catch (unlinkError) {
-        if (unlinkError.code !== "ENOENT") throw unlinkError;
+        if (unlinkError.code !== "ENOENT") cleanupError ??= unlinkError;
       }
     }
-    deletePrivateRefIfExact(binding.path, ref, finalCommit);
-    throw error;
+    if (ownedCommit) deletePrivateRefIfExact(binding.path, ref, ownedCommit);
+    throw cleanupError || error;
   }
 }
 
@@ -2972,11 +3044,11 @@ function readReviewScope(options) {
       "The persisted review scope paths or task exclusion are ambiguous",
     );
   }
-  let patch;
+  let patchBytes;
   let filesJson;
   let files;
   try {
-    patch = fs.readFileSync(scope.patch_path, "utf8");
+    patchBytes = fs.readFileSync(scope.patch_path);
     filesJson = fs.readFileSync(scope.changed_files_path, "utf8");
     files = JSON.parse(filesJson);
   } catch (error) {
@@ -2986,9 +3058,12 @@ function readReviewScope(options) {
       { cause: error.message },
     );
   }
+  const patch =
+    sha256(patchBytes) === scope.patch_digest
+      ? patchBytes.toString("utf8")
+      : "";
   if (
-    !patch.trim() ||
-    sha256(patch) !== scope.patch_digest ||
+    !/\S/.test(patch) ||
     sha256(filesJson) !== scope.changed_files_digest ||
     JSON.stringify(files) !== JSON.stringify(scope.changed_files) ||
     !Array.isArray(files) ||

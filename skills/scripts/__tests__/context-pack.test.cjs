@@ -136,6 +136,7 @@ function setupLargeReview(t, mode) {
 
   let scope;
   if (mode === "managed") {
+    fs.appendFileSync(path.join(cwd, ordinaryPath), "// café\n", "latin1");
     submoduleCommit("updated gitlink");
     git("config", "color.ui", "always");
     git("config", "diff.submodule", "log");
@@ -269,6 +270,7 @@ test("bounds a retried Managed CLI brief while retaining colored patch and submo
     /Changed files in review scope:\n- basic\.cjs\n- generated\.json\n- z-submodule/,
   );
   assert.ok(brief.stdout.includes(originalPatch.slice(0, generatedBoundary)));
+  assert.match(brief.stdout, /caf\uFFFD/);
   assert.ok(brief.stdout.includes(originalPatch.slice(submoduleBoundary)));
   assert.ok(brief.stdout.includes("updated gitlink"));
   const display = assertElidedPatch(brief.stdout, generated);

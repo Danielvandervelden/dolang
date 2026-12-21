@@ -5,6 +5,7 @@ const fs = require("fs");
 const os = require("os");
 const path = require("path");
 const { spawn, spawnSync } = require("node:child_process");
+const { createHash } = require("node:crypto");
 const { afterEach, beforeEach, describe, test } = require("node:test");
 
 const KERNEL = path.join(__dirname, "..", "kernel.cjs");
@@ -22,14 +23,17 @@ const {
   transitionTask,
   consumeReview,
   claimAttempt,
+  persistTaskState,
   readTask,
   recordReviewAdjudication,
   recordReviewProviderResult,
 } = require("../task-state.cjs");
 const {
+  captureReviewScope,
   captureWorkspaceBaseline,
   createTaskWorktree,
   inspectWorkspace,
+  readReviewScope,
 } = require("../workspace.cjs");
 
 describe("vNext kernel CLI", () => {
@@ -318,6 +322,113 @@ describe("vNext kernel CLI", () => {
       }
     }
   });
+
+  for (const writer of ["raw", "legacy UTF-8"]) {
+    test(`briefs and adjudicates a Latin-1 change with a ${writer} patch`, () => {
+      const cwd = fs.realpathSync(root);
+      for (const args of [
+        ["init", "-b", "main"],
+        ["config", "user.name", "Test User"],
+        ["config", "user.email", "test@example.com"],
+        ["commit", "--allow-empty", "-m", "test: baseline"],
+      ]) {
+        const git = spawnSync("git", args, { cwd, encoding: "utf8" });
+        assert.equal(git.status, 0, git.stderr);
+      }
+      const taskId = "review-bytes";
+      const options = { cwd, taskId };
+      createTask({
+        ...options,
+        title: "Review bytes",
+        goal: "Review a Latin-1 change.",
+        mode: "managed",
+        workspace: captureWorkspaceBaseline(options),
+      });
+      function startReview(kind) {
+        consumeReview({ ...options, kind });
+        return claimAttempt({
+          ...options,
+          role: `${kind}_review`,
+          provider: "claude",
+          access: "read",
+        }).attempt;
+      }
+      const plan = startReview("plan");
+      recordReviewProviderResult({
+        ...options,
+        kind: "plan",
+        ordinal: 1,
+        attemptId: plan.id,
+        fence: plan.fence,
+        response: '{"verdict":"pass","findings":[]}',
+      });
+      recordReviewAdjudication({
+        ...options,
+        kind: "plan",
+        ordinal: 1,
+        inputScope: "current plan",
+        blockers: [],
+      });
+      for (const [expectedStatus, nextStatus] of [
+        ["scoped", "planned"],
+        ["planned", "executing"],
+        ["executing", "verifying"],
+      ]) {
+        transitionTask({ ...options, expectedStatus, nextStatus });
+      }
+      fs.writeFileSync(path.join(cwd, "text.txt"), "café\n", "latin1");
+      const code = startReview("code");
+      const { scope } = captureReviewScope(options);
+      if (writer === "legacy UTF-8") {
+        // The previous writer decoded Git stdout before both storing and hashing.
+        const text = fs.readFileSync(scope.patch_path, "utf8");
+        fs.writeFileSync(scope.patch_path, text, "utf8");
+        const task = readTask(options);
+        task.state.reviews.pending_adjudication.scope.patch_digest = createHash(
+          "sha256",
+        )
+          .update(text)
+          .digest("hex");
+        persistTaskState(task, task.state);
+      }
+      const stored = readReviewScope({ ...options, ordinal: 1 });
+      assert.match(stored.patch, /caf\uFFFD/);
+      function invoke(command, args, request) {
+        const result = spawnSync(
+          process.execPath,
+          [KERNEL, command, ...args, "--request-json", "-"],
+          { cwd, encoding: "utf8", input: JSON.stringify(request) },
+        );
+        assert.equal(result.status, 0, result.stderr);
+        return result.stdout;
+      }
+      const brief = invoke("brief", [], {
+        role: "code_review",
+        task_id: taskId,
+        ordinal: 1,
+        attempt_id: code.id,
+        attempt_fence: code.fence,
+      });
+      assert.match(brief, /caf\uFFFD/);
+      recordReviewProviderResult({
+        ...options,
+        kind: "code",
+        ordinal: 1,
+        attemptId: code.id,
+        fence: code.fence,
+        response: '{"verdict":"approved","findings":[]}',
+      });
+      const approved = invoke("adjudicate-review", ["--id", taskId], {
+        kind: "code",
+        ordinal: 1,
+        blockers: [],
+      });
+      assert.deepEqual(
+        JSON.parse(approved).state.reviews.latest_approved_scope,
+        stored.scope,
+      );
+    });
+  }
 
   test("records exact raw CLI input and corrects it through a schema-bound kernel-owned invocation", () => {
     for (const args of [
