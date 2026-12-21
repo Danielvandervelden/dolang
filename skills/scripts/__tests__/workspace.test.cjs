@@ -13,15 +13,18 @@ const {
   recordUat,
 } = require("../completion.cjs");
 const { deriveTaskResume, discover } = require("../resume.cjs");
+const { addItem, claimItem, completeItem } = require("../backlog.cjs");
 const { PROJECT_STATE_SCHEMA, readProject } = require("../project-state.cjs");
 const {
   beginVerification,
+  finishVerification,
   runVerificationCheck,
 } = require("../verification.cjs");
 
 const {
   beginCorrection,
   abandonTask,
+  acquireTaskStateLock,
   claimAttempt,
   consumeReview,
   createTask,
@@ -43,6 +46,7 @@ const {
   inspectWorkspace,
   readReviewScope,
   recoverTaskWorktreeCreate,
+  relocateTaskPaths,
   reopenArchivedTaskWorktree,
   resolveProjectConfigRoot,
   resolveRepositoryTask,
@@ -2358,6 +2362,438 @@ if (args[2] === "noisy" || (args[2] === "diff" && args[3] === "--binary")) {
   const edit = original.replace("first", "task first");
   const upstreamEdit = original.replace("last", "upstream last");
   const combined = edit.replace("last", "upstream last");
+
+  function moveCheckout() {
+    const from = root;
+    root = `${root}-moved`;
+    fs.renameSync(from, root);
+    return { from, to: root };
+  }
+
+  function relocate(request, failure) {
+    const result = spawnSync(
+      process.execPath,
+      [
+        path.join(__dirname, "..", "kernel.cjs"),
+        "relocate-task-paths",
+        "--cwd",
+        root,
+        "--request-json",
+        "-",
+      ],
+      { input: JSON.stringify(request), encoding: "utf8" },
+    );
+    assert.equal(result.status, failure ? 1 : 0, result.stderr);
+    const output = JSON.parse(failure ? result.stderr : result.stdout);
+    if (failure) assert.equal(output.error, failure, result.stderr);
+    return output;
+  }
+
+  function relocatedTaskRoot(id) {
+    return path.join(root, ".do", "worktrees", id);
+  }
+
+  function movedTask(taskId, mode = "managed") {
+    const created = createTaskWorktree({
+      integrationRoot: root,
+      taskId,
+      branch: `fix/${taskId}`,
+      baseRef: "HEAD",
+      initialize(cwd, lifecycle) {
+        return createTask({
+          cwd,
+          taskId,
+          title: "Move checkout",
+          goal: "Keep task identity.",
+          mode,
+          lifecycle,
+          workspace: captureWorkspaceBaseline({ cwd, taskId }),
+          coordination: COORDINATION,
+          projectContext: {
+            ...NO_CONTEXT,
+            status: "configured",
+            documents: [path.join(cwd, "dirty.txt"), `${root}-other/notes.md`],
+          },
+          verification:
+            mode === "direct"
+              ? {
+                  clean_consumer: {
+                    workspace: cwd,
+                    command: [
+                      process.execPath,
+                      "-e",
+                      "require('fs').accessSync('dirty.txt')",
+                      root,
+                    ],
+                  },
+                }
+              : undefined,
+        });
+      },
+    });
+    const cwd = created.task_root;
+    const directory = created.task.directory;
+    fs.writeFileSync(
+      path.join(directory, "task.md"),
+      "# Move\n\n## Goal\n\nMove.\n\n## Acceptance criteria\n\nResume.\n\n## Non-goals\n\nDelivery.\n\n## Test intent\n\nRead.\n",
+    );
+    fs.writeFileSync(
+      path.join(directory, "plan.md"),
+      "# Plan\n\nMove safely.\n",
+    );
+    fs.writeFileSync(
+      path.join(directory, "result.md"),
+      "# Result\n\nFixture ready.\n",
+    );
+    return { cwd, taskId, directory };
+  }
+
+  function deliveredArchive(taskId) {
+    const fixture = movedTask(taskId);
+    advanceToVerification(taskId, fixture.cwd);
+    fs.writeFileSync(path.join(fixture.cwd, "dirty.txt"), "reviewed\n");
+    refreshApproval(fixture);
+    transitionTask({
+      ...fixture,
+      expectedStatus: "verifying",
+      nextStatus: "ready",
+    });
+    recordUat({
+      ...fixture,
+      outcome: "not_applicable",
+      evidence: "Automated.",
+    });
+    authorizeHandoff({ ...fixture, authorized: true, summary: "Ready." });
+    git("-C", fixture.cwd, "commit", "-am", "test: record fixture");
+    deliverTask({
+      ...fixture,
+      authorized: true,
+      applicableActions: ["commit"],
+      target: {
+        branch: `fix/${taskId}`,
+        commit: git("-C", fixture.cwd, "rev-parse", "HEAD"),
+      },
+    });
+    return cleanupTaskWorktree({ cwd: root, taskId });
+  }
+
+  test("relocates repaired worktrees, refresh history and a delivered archive for cold consumers", () => {
+    const fixture = refreshFixture(
+      { "overlap.txt": upstreamEdit },
+      { "overlap.txt": edit },
+    );
+    refreshApproval(fixture);
+    refresh(fixture);
+    const { ordinal } = consumeReview({ ...fixture, kind: "code" });
+    const { scope } = captureReviewScope(fixture);
+    const terminal = "clean-live";
+    const live = createDirectWorktree(terminal);
+    abandonTask({
+      cwd: live.task_root,
+      taskId: terminal,
+      authorized: true,
+      reason: "Done.",
+    });
+    const taskId = "delivered-move";
+    const link = { id: "move-item", task_id: taskId };
+    addItem(
+      { cwd: root },
+      {
+        id: link.id,
+        title: "Move",
+        problem: "Missing archive",
+        desired_outcome: "Resume",
+        priority: "high",
+        severity: "medium",
+        type: "bug",
+        resolution: { action: "create_distinct" },
+        occurrence: {
+          source: { project: "fixture", session: "move" },
+          observed_outcome: "Missing",
+          actual_impact: "Cannot resume",
+          observed_at: "2026-09-04T10:00:00.000Z",
+        },
+      },
+    );
+    claimItem({ cwd: root }, link);
+    const archived = deliveredArchive(taskId);
+    const request = moveCheckout();
+    const broken = relocate(request);
+    assert.equal(broken.apply, null);
+    for (const id of [refreshId, terminal])
+      assert.ok(
+        broken.blockers.some(
+          (item) => item.id === id && /git worktree repair/.test(item.message),
+        ),
+      );
+    const cwd = relocatedTaskRoot(refreshId);
+    git("worktree", "repair", cwd, relocatedTaskRoot(terminal));
+    assert.throws(() => cleanupTaskWorktree({ cwd: root, taskId: terminal }), {
+      code: "PRIMARY_WORKSPACE_MISSING",
+    });
+    assert.throws(() => discover({ cwd: root, kind: "task", id: taskId }), {
+      code: "TASK_ARCHIVE_NON_AUTHORITATIVE",
+    });
+    const before = readTask({ cwd, taskId: refreshId }).state;
+    const preview = relocate(request);
+    assert.deepEqual(preview.blockers, []);
+    assert.equal(preview.files.length, 3);
+    assert.deepEqual(readTask({ cwd, taskId: refreshId }).state, before);
+    const file = preview.files.find((entry) => entry.id === refreshId);
+    assert.deepEqual(
+      file.changes.find(({ field }) => field === "revision"),
+      {
+        field: "revision",
+        old: before.revision,
+        new: before.revision + 1,
+      },
+    );
+    assert.ok(
+      file.changes.some(
+        (change) =>
+          change.field ===
+          "base_refreshes[0].invalidated.approved_scope.patch_path",
+      ),
+    );
+    const apply = { ...request, apply: preview.apply };
+    assert.equal(relocate(apply).completed.length, 3);
+    assert.deepEqual(relocate(apply).completed, []);
+    const after = readTask({ cwd, taskId: refreshId }).state;
+    assert.equal(after.revision, before.revision + 1);
+    assert.equal(after.base_refreshes[0].old_workspace.path, cwd);
+    assert.equal(after.base_refreshes[0].new_workspace.path, cwd);
+    assert.equal(
+      discover({ cwd: root, kind: "task", id: refreshId }).selected.resume
+        .workspace.verified,
+      true,
+    );
+    assert.equal(
+      readReviewScope({ cwd, taskId: refreshId, ordinal }).scope.patch_digest,
+      scope.patch_digest,
+    );
+    assert.equal(
+      cleanupTaskWorktree({ cwd: root, taskId: terminal }).cleaned,
+      true,
+    );
+    const restored = resolveRepositoryTask({ cwd: root, taskId }).state;
+    assert.equal(restored.revision, archived.state.revision);
+    assert.deepEqual(restored.delivery, archived.state.delivery);
+    assert.deepEqual(
+      restored.cleanup.manifest,
+      archived.state.cleanup.manifest,
+    );
+    assert.equal(completeItem({ cwd: root }, link).action, "completed");
+    const reopened = refreshKernel({ cwd: root, taskId }, "reopen-managed", {
+      source: "pull_request",
+      feedback: "Fix the delivered behavior.",
+    });
+    assert.equal(reopened.task_root, relocatedTaskRoot(taskId));
+    assert.equal(reopened.state.revision_epochs.current.number, 2);
+  });
+
+  test("relocation skips a deleted archive branch while moving the live task", () => {
+    const taskId = "deleted-branch";
+    const { workspace, cleanup } = deliveredArchive(taskId).state;
+    const live = "still-live";
+    createDirectWorktree(live);
+    git("update-ref", "-d", workspace.branch_ref);
+    const request = moveCheckout();
+    const cwd = relocatedTaskRoot(live);
+    git("worktree", "repair", cwd);
+    const archive = path.join(
+      root,
+      ".do",
+      "task-archives",
+      taskId,
+      "state.json",
+    );
+    const original = fs.readFileSync(archive);
+    const preview = relocate(request);
+    assert.deepEqual(preview.blockers, []);
+    assert.equal(preview.skipped[0].id, taskId);
+    assert.deepEqual(preview.skipped[0].missing_refs, [workspace.branch_ref]);
+    assert.match(preview.skipped[0].hint, /restore/i);
+    assert.deepEqual(
+      preview.files.find((file) => file.id === taskId).changes,
+      [],
+    );
+    const apply = { ...request, apply: preview.apply };
+
+    // Missing refs must neither mask a mismatch nor weaken preview freshness.
+    git("update-ref", workspace.baseline_ref, "HEAD");
+    relocate(apply, "TASK_RELOCATION_BLOCKED");
+    git("update-ref", "-d", workspace.baseline_ref);
+    const missingBoth = relocate(request);
+    git("update-ref", workspace.branch_ref, cleanup.cleanup_head);
+    relocate({ ...request, apply: missingBoth.apply }, "TASK_RELOCATION_STALE");
+    git("update-ref", "-d", workspace.branch_ref);
+    git("update-ref", workspace.baseline_ref, workspace.baseline_snapshot_commit);
+
+    const result = relocate(apply);
+    assert.deepEqual(result.skipped, preview.skipped);
+    assert.equal(result.completed.length, 1);
+    assert.equal(readTask({ cwd, taskId: live }).state.workspace.path, cwd);
+    assert.deepEqual(relocate(apply).completed, []);
+    assert.deepEqual(fs.readFileSync(archive), original);
+  });
+
+  test("relocates an active verification workspace only if the frozen source still matches", () => {
+    const taskId = "move-active";
+    const fixture = movedTask(taskId, "direct");
+    for (const [expectedStatus, nextStatus] of [
+      ["scoped", "executing"],
+      ["executing", "verifying"],
+    ])
+      transitionTask({ ...fixture, expectedStatus, nextStatus });
+    fs.writeFileSync(path.join(fixture.cwd, "dirty.txt"), "frozen\n");
+    const frozen = beginVerification({ ...fixture, checks: [] }).state;
+    const request = moveCheckout();
+    const cwd = relocatedTaskRoot(taskId);
+    git("worktree", "repair", cwd);
+    const preview = relocate(request);
+    assert.deepEqual(preview.blockers, []);
+    const [file] = preview.files;
+    assert.ok(
+      file.unchanged.some(
+        (entry) => entry.value === `${request.from}-other/notes.md`,
+      ),
+    );
+    const apply = { ...request, apply: preview.apply };
+    fs.writeFileSync(path.join(cwd, "dirty.txt"), "drift\n");
+    const blocked = relocate(apply, "TASK_RELOCATION_BLOCKED");
+    assert.equal(blocked.details.blockers[0].code, "VERIFICATION_SOURCE_DRIFT");
+    assert.deepEqual(readTask({ cwd, taskId }).state, frozen);
+    fs.writeFileSync(path.join(cwd, "dirty.txt"), "frozen\n");
+    relocate(apply);
+    const next = readTask({ cwd, taskId }).state;
+    assert.deepEqual(next.project_context.documents, [
+      path.join(cwd, "dirty.txt"),
+      `${request.from}-other/notes.md`,
+    ]);
+    assert.deepEqual(
+      next.verification.current.checks[0].command,
+      frozen.verification.current.checks[0].command,
+    );
+    const { outcome } = runVerificationCheck({
+      cwd,
+      taskId,
+      checkId: "clean-consumer",
+    });
+    assert.equal(outcome.workspace, cwd);
+    assert.equal(outcome.status, "passed");
+    assert.equal(finishVerification({ cwd, taskId }).state.status, "ready");
+  });
+
+  test("relocation refuses stale bytes, wrong repository or head, pending work and a damaged archive before writing", () => {
+    const taskId = "pending-move";
+    movedTask(taskId);
+    const archiveId = "archived-move";
+    const other = createDirectWorktree(archiveId);
+    abandonTask({
+      cwd: other.task_root,
+      taskId: archiveId,
+      authorized: true,
+      reason: "Done.",
+    });
+    cleanupTaskWorktree({ cwd: root, taskId: archiveId });
+    const request = moveCheckout();
+    const cwd = relocatedTaskRoot(taskId);
+    git("worktree", "repair", cwd);
+    const archive = path.join(root, ".do", "task-archives", archiveId);
+    const statePath = path.join(cwd, ".do", "tasks", taskId, "state.json");
+    const archivePath = path.join(archive, "state.json");
+    const bytes = () =>
+      [statePath, archivePath].map((file) => fs.readFileSync(file, "utf8"));
+    const original = bytes();
+    relocate({ ...request, apply: true }, "INVALID_TASK_RELOCATION");
+    const preview = relocate(request);
+    assert.deepEqual(preview.blockers, []);
+    assert.deepEqual(bytes(), original);
+    const apply = { ...request, apply: preview.apply };
+    function refuses(code, blocker) {
+      const before = bytes();
+      assert.throws(
+        () => relocateTaskPaths({ cwd: root, request: apply }),
+        (error) =>
+          error.code === code &&
+          (!blocker ||
+            error.details.blockers.some((item) => item.code === blocker)),
+      );
+      assert.deepEqual(bytes(), before);
+    }
+    const lock = acquireTaskStateLock(path.dirname(archive));
+    try {
+      refuses("TASK_STATE_BUSY");
+    } finally {
+      lock.release();
+    }
+    fs.appendFileSync(statePath, "\n");
+    refuses("TASK_RELOCATION_STALE");
+    const foreign = JSON.parse(original[0]);
+    foreign.workspace.repository = foreign.lifecycle.repository = path.join(
+      request.from,
+      "other.git",
+    );
+    fs.writeFileSync(statePath, JSON.stringify(foreign));
+    refuses("TASK_RELOCATION_BLOCKED", "TASK_RELOCATION_UNPROVEN");
+    fs.writeFileSync(statePath, original[0]);
+    const artifact = path.join(archive, "result.md");
+    const result = fs.readFileSync(artifact);
+    fs.appendFileSync(artifact, "changed");
+    refuses("TASK_RELOCATION_BLOCKED", "ARCHIVE_MANIFEST_INVALID");
+    fs.writeFileSync(artifact, result);
+    git("-C", cwd, "commit", "--allow-empty", "-m", "test: advance branch");
+    refuses("TASK_RELOCATION_BLOCKED", "TASK_RELOCATION_UNPROVEN");
+    consumeReview({ cwd, taskId, kind: "plan" });
+    claimAttempt({
+      cwd,
+      taskId,
+      role: "plan_review",
+      access: "read",
+      provider: "claude",
+    });
+    refuses("TASK_RELOCATION_BLOCKED", "TASK_RELOCATION_BUSY");
+  });
+
+  test("relocation blocks a committed pre-move archive replica added after preview", () => {
+    const taskId = "replicated-move";
+    createDirectWorktree("live-move");
+    const { archive } = deliveredArchive(taskId);
+    git("add", "-f", archive);
+    git("commit", "-m", "test: retain a pre-move archive");
+    const request = moveCheckout();
+    const live = relocatedTaskRoot("live-move");
+    git("worktree", "repair", live);
+    const first = relocate(request);
+    assert.deepEqual(first.blockers, []);
+    const sibling = `${root}-sibling`;
+    git("worktree", "add", "--detach", sibling, "HEAD");
+    try {
+      assert.throws(() => resolveRepositoryTask({ cwd: root, taskId }), {
+        code: "TASK_ID_AMBIGUOUS",
+      });
+      const replica = path.join(sibling, ".do", "task-archives", taskId);
+      const snapshot = () =>
+        [
+          ...first.files.map((file) => file.path),
+          path.join(replica, "state.json"),
+        ].map((file) => fs.readFileSync(file, "utf8"));
+      const before = snapshot();
+      const refused = relocate(request);
+      assert.equal(refused.apply, null);
+      const conflict = refused.blockers.find((entry) => entry.id === taskId);
+      assert.equal(conflict.replica, replica);
+      assert.equal(conflict.recorded_authority, archive);
+      assert.equal(
+        conflict.expected_authority,
+        path.join(root, ".do", "task-archives", taskId),
+      );
+      relocate({ ...request, apply: first.apply }, "TASK_RELOCATION_BLOCKED");
+      assert.deepEqual(snapshot(), before);
+    } finally {
+      git("worktree", "remove", sibling);
+    }
+  });
 
   function refreshFixture(upstream, taskEdits, configure) {
     fs.writeFileSync(path.join(root, "overlap.txt"), original);

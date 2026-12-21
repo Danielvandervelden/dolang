@@ -68,6 +68,8 @@ describe("vNext kernel CLI", () => {
       ["record-uat", "--help"],
       ["handoff", "-h"],
       ["refresh-base", "--help"],
+      ["relocate-task-paths", "--help"],
+      ["relocate-task-paths", "-h"],
       ["deliver", "--help"],
       ["deliver", "-h"],
       ["abandon-task", "-h"],
@@ -129,6 +131,7 @@ describe("vNext kernel CLI", () => {
       assert.match(result.stdout, /inspect-workspace --id task-id/);
       assert.match(result.stdout, /raise-review-limit --id task-id/);
       assert.match(result.stdout, /cleanup-worktree --id task-id/);
+      assert.match(result.stdout, /relocate-task-paths --request-json -/);
       assert.match(result.stdout, /recover-worktree-create --id task-id/);
       assert.match(result.stdout, /verify-clean-consumer --id task-id/);
       assert.match(result.stdout, /begin-contract-evidence --id task-id/);

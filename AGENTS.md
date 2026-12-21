@@ -223,6 +223,14 @@ than 500 combined lines is a hard gate: compact or split the task.
   authority. Unrelated invalid history stays reportable but blocks creation only
   when a known identity field exactly matches the requested ID, integration
   root, deterministic target, or branch.
+- After a move, only explicit `relocate-task-paths` may rebind recorded paths.
+  Repair Git registrations separately. Preview first, then echo both digests.
+  Rewrite only typed locators inside the moved integration root, preserving
+  external paths and historical observations. Live revisions advance once.
+  Completed archives retain their revision and manifest. Skip an archive
+  unchanged if its branch or a private task ref is missing. A mismatched ref
+  or a missing live task ref still blocks the batch. Relocation, cleanup
+  publication and restoration share the archive parent lock.
 - Cleanup is an explicit terminal action. It archives a complete manifest,
   removes only the exact bound registration, keeps local branches/task refs, and
   refuses dirty or unmerged work without separately explicit destructive

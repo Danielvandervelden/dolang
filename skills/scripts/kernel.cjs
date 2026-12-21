@@ -84,6 +84,7 @@ const {
   readReviewScope,
   recordBackendEvidence,
   recoverTaskWorktreeCreate,
+  relocateTaskPaths,
   reopenArchivedTaskWorktree,
   requireManagedWorkspace,
   resolveProjectConfigRoot,
@@ -181,6 +182,7 @@ function usage() {
     "  kernel.cjs inspect --id task-id [--cwd path]",
     "  kernel.cjs resume --id task-id [--cwd path]",
     "  kernel.cjs refresh-base --id task-id --request-json - [--cwd task-root]",
+    "  kernel.cjs relocate-task-paths --request-json - [--cwd integration-root]",
     "  kernel.cjs claim-attempt --id task-id --request-json json|- [--cwd path]",
     "  kernel.cjs complete-attempt --id task-id --request-json json|- [--cwd path]",
     "  kernel.cjs cancel-attempt --id task-id --request-json json|- [--cwd path]",
@@ -394,6 +396,18 @@ function usage() {
     "  authorized (must be true from the user's explicit decision) and summary",
     "  Handoff changes only this task from ready to handed_off after accepted UAT.",
     "  It performs no Git, worktree, tracker, project, cleanup, or delivery integration.",
+    "",
+    "relocate-task-paths after moving a checkout or home directory:",
+    '  From the exact registered integration root, preview {"from":"/old","to":"/new"} (apply omitted or false).',
+    "  Both prefixes must be normalized absolute paths. Inspect files, changes, unchanged paths and blockers.",
+    "  Run git worktree repair yourself for broken registrations, then preview again. This command never repairs Git.",
+    '  Echo the preview digests exactly as {"from":"/old","to":"/new","apply":{"before":"<sha256>","after":"<sha256>"}}.',
+    "  Bare true, stale previews, ambiguous copies, invalid manifests, mismatched Git identities or refs,",
+    "  pending operations, unresolved UAT ownership and unverifiable frozen runs refuse apply.",
+    "  Missing branches or private task refs block live tasks. Preview and apply list affected archives as skipped",
+    "  and leave them unchanged. Restore the missing refs at their recorded targets and preview again.",
+    "  Only typed paths inside the moved integration root change. External paths, commands and receipts stay unchanged.",
+    "  Each state file is replaced atomically. Live revisions advance once. After partial I/O failure preview again.",
     "",
     "refresh-base request JSON fields:",
     "  base_ref (an explicitly selected, locally available descendant commit or ref) and authorized: true (explicit local refresh only).",
@@ -699,6 +713,13 @@ function run(argv = process.argv.slice(2)) {
 
   if (command === "resume") {
     return deriveTaskResume({ cwd, taskId: options.id });
+  }
+
+  if (command === "relocate-task-paths") {
+    return relocateTaskPaths({
+      cwd,
+      request: parseDataArgument(options.request_json, "--request-json"),
+    });
   }
 
   if (command === "refresh-base") {

@@ -13,13 +13,18 @@ const {
   TASK_WORKTREE_CLEANUP_SCHEMA,
   TASK_WORKTREE_LIFECYCLE_SCHEMA,
   VNextTaskStateError,
+  acquireTaskStateLock,
+  assertFeatureScopeInstalled,
+  baseRefreshRef,
   needsBaseRefreshReview,
   persistTaskState,
   readTask,
   repairArtifactIdentity,
   revisionArtifactIdentity,
+  validateRefreshInvalidation,
   validateState,
   validateStoredState,
+  writeLockedTaskState,
 } = require("./task-state.cjs");
 
 const BASELINE_SCHEMA = "do.workspace-baseline.vnext.v1";
@@ -260,15 +265,21 @@ function readArchivedTask(directory, taskId) {
   };
 }
 
-function scanTaskContainer(root, container, location) {
+function scanTaskContainer(root, container, location, inspectEntry) {
   if (!fs.existsSync(container)) return [];
   return fs
     .readdirSync(container, { withFileTypes: true })
-    .filter((entry) => entry.isDirectory() && !entry.name.startsWith("."))
+    .filter(
+      (entry) =>
+        !entry.name.startsWith(".") &&
+        (entry.isDirectory() || (inspectEntry && entry.isSymbolicLink())),
+    )
     .map((entry) => {
       const id = entry.name;
       const directory = path.join(container, id);
       const statePath = path.join(directory, "state.json");
+      if (inspectEntry)
+        return inspectEntry({ id, root, directory, statePath, location });
       const parsed = readJsonArtifact(statePath);
       try {
         const task =
@@ -457,7 +468,7 @@ function inventoryRepositoryTasks(options = {}) {
         status: "invalid",
         error: {
           code: "TASK_ARCHIVE_NON_AUTHORITATIVE",
-          message: `Task archive replica has no readable authority at ${artifact.authority_path}`,
+          message: `Task archive replica has no readable authority at ${artifact.authority_path}. After a move, preview relocate-task-paths from the integration root.`,
         },
       },
     ];
@@ -548,6 +559,802 @@ function resolveRepositoryTask(options) {
     location: artifact.location,
     inventory,
   };
+}
+
+const RELOCATION_READ = {
+  env: {
+    GIT_OPTIONAL_LOCKS: "0",
+    GIT_NO_REPLACE_OBJECTS: "1",
+    GIT_NO_LAZY_FETCH: "1",
+  },
+};
+
+function withinRoot(root, value) {
+  const relative = path.relative(root, value);
+  return (
+    relative !== ".." &&
+    !relative.startsWith(`..${path.sep}`) &&
+    !path.isAbsolute(relative)
+  );
+}
+
+function relocationError(message, details) {
+  throw new VNextWorkspaceError("TASK_RELOCATION_UNPROVEN", message, details);
+}
+
+// Enumerate operational locators separately from immutable observations. A
+// record already moved in a partial apply must never have a prefix mapped twice.
+function projectTaskPaths(record, former, root) {
+  const { state, location, replica } = record;
+  const next = structuredClone(state);
+  const changes = [];
+  const unchanged = [];
+  const oldCheckout = path.join(former, path.relative(root, record.root));
+  const original = state.lifecycle
+    ? state.lifecycle.integration_root === former
+    : state.workspace?.path === oldCheckout;
+  function slot(object, key, field, reason) {
+    const value = object?.[key];
+    if (typeof value !== "string" || !path.isAbsolute(value)) return;
+    if (replica) reason = "archive replica";
+    else if (!reason && !withinRoot(former, value))
+      reason = "outside former integration root";
+    else if (!reason && (!original || former === root))
+      reason = "binding already current or unrelated";
+    if (reason) {
+      unchanged.push({ field, value, reason });
+      return;
+    }
+    const mapped = path.join(root, path.relative(former, value));
+    changes.push({ field, old: value, new: mapped });
+    object[key] = mapped;
+  }
+  function fields(object, prefix, keys, reason) {
+    for (const key of keys) slot(object, key, `${prefix}.${key}`, reason);
+  }
+  const workspaceKeys = ["path", "repository", "git_dir"];
+  const lifecycleKeys = [
+    "integration_root",
+    "task_root",
+    "repository",
+    "git_dir",
+  ];
+  const observation = "historical evidence";
+  fields(next.workspace, "workspace", workspaceKeys);
+  fields(next.lifecycle, "lifecycle", lifecycleKeys);
+  fields(
+    next.cleanup,
+    "cleanup",
+    [...lifecycleKeys, "archive_path"],
+    next.cleanup?.status === "pending" ? "pending cleanup" : undefined,
+  );
+  fields(next.uat_server, "uat_server", ["workspace"], observation);
+  fields(
+    next.backend_evidence,
+    "backend_evidence",
+    ["repository"],
+    observation,
+  );
+  for (const kind of ["receipts", "consumptions"]) {
+    next.contract_evidence[kind].forEach((item, index) =>
+      fields(
+        item.identity,
+        `contract_evidence.${kind}[${index}].identity`,
+        ["path", "repository"],
+        observation,
+      ),
+    );
+  }
+  const context = next.project_context;
+  fields(context, "project_context", ["database_index", "project_document"]);
+  context.documents.forEach((_, index) =>
+    slot(context.documents, index, `project_context.documents[${index}]`),
+  );
+  fields(context.backend_verification, "project_context.backend_verification", [
+    "repository",
+  ]);
+  context.contract_sources?.forEach((source, index) =>
+    fields(source, `project_context.contract_sources[${index}]`, [
+      source.protocol === "file-sha256-v1" ? "path" : "repository",
+    ]),
+  );
+
+  function scope(value, prefix) {
+    fields(value, prefix, ["patch_path", "changed_files_path"]);
+  }
+  function checks(values, prefix, reason) {
+    values.forEach((check, index) =>
+      fields(check, `${prefix}[${index}]`, ["workspace"], reason),
+    );
+  }
+  function run(value, prefix, reason) {
+    if (!value) return;
+    checks(value.checks, `${prefix}.checks`, reason);
+    for (const [key, outcome] of Object.entries(value.outcomes))
+      fields(outcome, `${prefix}.outcomes[${key}]`, ["workspace"], observation);
+  }
+  function epoch(value, prefix, reason) {
+    const { reviews, delivery, verification } = value;
+    scope(
+      reviews.pending_adjudication?.scope,
+      `${prefix}reviews.pending_adjudication.scope`,
+    );
+    scope(
+      reviews.latest_approved_scope,
+      `${prefix}reviews.latest_approved_scope`,
+    );
+    fields(
+      verification.clean_consumer,
+      `${prefix}verification.clean_consumer`,
+      ["workspace"],
+      reason,
+    );
+    checks(verification.candidates, `${prefix}verification.candidates`, reason);
+    run(
+      verification.current,
+      `${prefix}verification.current`,
+      verification.current?.status === "active" ? reason : observation,
+    );
+    fields(
+      delivery.receipt?.evidence,
+      `${prefix}delivery.receipt.evidence`,
+      ["workspace", "repository"],
+      observation,
+    );
+    delivery.previous_receipts.forEach(({ receipt }, index) =>
+      fields(
+        receipt.evidence,
+        `${prefix}delivery.previous_receipts[${index}].receipt.evidence`,
+        ["workspace", "repository"],
+        observation,
+      ),
+    );
+  }
+  epoch(next, "");
+  next.revision_epochs.history.forEach((entry, index) =>
+    epoch(entry, `revision_epochs.history[${index}].`, observation),
+  );
+  for (const key of ["old_workspace", "new_workspace"])
+    fields(
+      next.pending_base_refresh?.[key],
+      `pending_base_refresh.${key}`,
+      workspaceKeys,
+      "pending base refresh",
+    );
+  next.base_refreshes?.forEach((refresh, index) => {
+    validateRefreshInvalidation(next, refresh);
+    const prefix = `base_refreshes[${index}]`;
+    for (const key of ["old_workspace", "new_workspace"])
+      fields(refresh[key], `${prefix}.${key}`, workspaceKeys);
+    scope(
+      refresh.invalidated.approved_scope,
+      `${prefix}.invalidated.approved_scope`,
+    );
+    run(
+      refresh.invalidated.verification,
+      `${prefix}.invalidated.verification`,
+      observation,
+    );
+  });
+  if (changes.length && location === "live") {
+    next.revision++;
+    changes.push({
+      field: "revision",
+      old: state.revision,
+      new: next.revision,
+    });
+  }
+  return { next, changes, unchanged };
+}
+
+// Read the retained commit identities and trees in one Git invocation, including
+// branches for archives whose former checkout no longer exists.
+function relocationRefs(root) {
+  const output = runGit(
+    root,
+    [
+      "for-each-ref",
+      "--format=%(refname)%00%(objectname)%00%(objecttype)%00%(tree)%00%(parent)",
+      "refs/heads",
+      "refs/do/tasks",
+    ],
+    RELOCATION_READ,
+  );
+  const refs = new Map();
+  for (const line of output.split("\n")) {
+    if (!line) continue;
+    const [name, commit, type, tree, parent] = line.split("\0");
+    refs.set(name, { commit, type, tree, parent });
+  }
+  return refs;
+}
+
+function verifyRelocationRefs(state, lookup) {
+  const { task_id: id, workspace, revision_epochs: epochs } = state;
+  const refreshes = state.base_refreshes || [];
+  function snapshot(ref, expected, commit, tree) {
+    const actual = lookup(expected);
+    if (
+      ref !== expected ||
+      (actual && (actual.commit !== commit || actual.tree !== tree))
+    )
+      relocationError("A task snapshot ref, commit or tree does not match", {
+        ref,
+        expected,
+      });
+    return actual;
+  }
+  function baseline(binding, expected) {
+    return snapshot(
+      binding.baseline_ref,
+      expected,
+      binding.baseline_snapshot_commit,
+      binding.baseline_tree,
+    );
+  }
+  const initial = refreshes[0]?.old_workspace || workspace;
+  const first = baseline(initial, `refs/do/tasks/${id}/baseline`);
+  if (first && first.parent !== initial.baseline_head)
+    relocationError(
+      "The initial snapshot does not match its recorded baseline head",
+    );
+  function anchor(value, epoch) {
+    if (!value) return;
+    const { ref } = repairArtifactIdentity(
+      id,
+      epoch.number,
+      epoch.artifact_namespace,
+      value.ordinal,
+    );
+    snapshot(value.ref, ref, value.snapshot_commit, value.tree);
+  }
+  function scope(value, epoch, binding, pendingAnchor) {
+    if (!value) return;
+    const identity = revisionArtifactIdentity(
+      id,
+      epoch.number,
+      epoch.artifact_namespace,
+      "code",
+      value.ordinal,
+    );
+    const reviews = path.join(workspace.path, taskPathspec(id), "reviews");
+    if (
+      value.patch_path !== path.join(reviews, identity.patch) ||
+      value.changed_files_path !== path.join(reviews, identity.changedFiles) ||
+      value.excluded_task_path !== taskPathspec(id)
+    )
+      relocationError("Review locators do not match the bound task and epoch", {
+        ref: value.final_ref,
+      });
+    snapshot(
+      value.final_ref,
+      identity.reviewRef,
+      value.final_snapshot_commit,
+      value.final_tree,
+    );
+    let base = binding.baseline_ref;
+    if (value.base_kind === "repair") {
+      const ordinal = Number(path.basename(value.base_ref));
+      base = repairArtifactIdentity(
+        id,
+        epoch.number,
+        epoch.artifact_namespace,
+        ordinal,
+      ).ref;
+    }
+    const retained = lookup(base);
+    if (
+      value.base_ref !== base ||
+      (retained && retained.tree !== value.base_tree) ||
+      (value.base_kind === "repair" &&
+        pendingAnchor !== undefined &&
+        pendingAnchor?.ref !== base)
+    )
+      relocationError("The review base no longer matches its task snapshot", {
+        ref: base,
+      });
+  }
+  let binding = initial;
+  for (const epoch of [...epochs.history, epochs.current]) {
+    const reviews = epoch.reviews || state.reviews;
+    for (const refresh of refreshes.filter(
+      (item) => item.epoch === epoch.number,
+    )) {
+      anchor(refresh.invalidated.repair_anchor, epoch);
+      scope(refresh.invalidated.approved_scope, epoch, binding);
+      for (const [key, name] of [
+        ["old_source", "old-source"],
+        ["result", "result"],
+      ]) {
+        const saved = refresh[key];
+        snapshot(
+          saved.ref,
+          baseRefreshRef(id, refresh.id, name),
+          saved.commit,
+          saved.tree,
+        );
+      }
+      binding = refresh.new_workspace;
+      baseline(binding, baseRefreshRef(id, refresh.id, "baseline"));
+    }
+    anchor(reviews.correction?.anchor, epoch);
+    anchor(reviews.latest_repair_anchor, epoch);
+    scope(
+      reviews.pending_adjudication?.scope,
+      epoch,
+      binding,
+      reviews.latest_repair_anchor,
+    );
+    scope(reviews.latest_approved_scope, epoch, binding);
+  }
+}
+
+function frozenRelocationTree(binding, id) {
+  // Even a refused apply must not add drifted source blobs to the repository.
+  const objects = fs.mkdtempSync(
+    path.join(os.tmpdir(), "do-relocate-objects-"),
+  );
+  try {
+    return snapshotVisibleTree(binding.path, id, {
+      env: {
+        ...RELOCATION_READ.env,
+        GIT_OBJECT_DIRECTORY: objects,
+        GIT_ALTERNATE_OBJECT_DIRECTORIES: JSON.stringify(
+          path.join(binding.repository, "objects"),
+        ),
+      },
+    });
+  } finally {
+    fs.rmSync(objects, { recursive: true, force: true });
+  }
+}
+
+function verifyRelocationRecord(record, context) {
+  const { next: state, id, location, directory } = record;
+  const { root, integration, registrations, refs, locked } = context;
+  const { workspace, lifecycle, cleanup, delivery } = state;
+  assertFeatureScopeInstalled(state);
+  if (
+    state.attempts.active ||
+    state.evidence_attempts.active ||
+    state.pending_base_refresh ||
+    cleanup?.status === "pending" ||
+    state.uat_server.cleanup_required
+  )
+    throw new VNextWorkspaceError(
+      "TASK_RELOCATION_BUSY",
+      "Resolve active attempts, pending cleanup or base refresh and UAT ownership before relocation",
+    );
+  validateStoredState(state, id);
+  if (
+    !workspace ||
+    workspace.repository !== integration.repository ||
+    (lifecycle && lifecycle.integration_root !== root)
+  )
+    relocationError(
+      "The projected workspace does not belong to this integration root and Git common directory",
+    );
+  // Keep checking every retained target even if another ref is absent.
+  const missing = new Set();
+  function lookup(ref) {
+    const target = refs.get(ref);
+    if (!target && location === "archive") missing.add(ref);
+    else if (target?.type !== "commit")
+      relocationError("A required task ref is missing or not a commit", { ref });
+    return target;
+  }
+  const branch = lookup(workspace.branch_ref);
+  const external =
+    delivery.receipt?.kind === "verified_external"
+      ? delivery.receipt.evidence
+      : null;
+  if (
+    external &&
+    (external.branch_ref !== workspace.branch_ref ||
+      external.head_commit !== (branch?.commit ?? cleanup?.cleanup_head))
+  )
+    relocationError("Task branch or external delivery head mismatch", {
+      branch: workspace.branch_ref,
+    });
+  if (location === "archive") {
+    if (state.verification.current?.status === "active")
+      throw new VNextWorkspaceError(
+        "VERIFICATION_SOURCE_DRIFT",
+        "An archived active verification run has no live workspace to validate",
+      );
+    if (
+      cleanup?.status !== "completed" ||
+      cleanup.archive_path !== directory ||
+      (branch && cleanup.cleanup_head !== branch.commit) ||
+      path.dirname(workspace.git_dir) !==
+        path.join(integration.repository, "worktrees")
+    )
+      relocationError(
+        "Archive authority, Git directory or retained cleanup head mismatch",
+      );
+  } else {
+    if (cleanup || workspace.path !== record.root)
+      relocationError(
+        "Live task state must be in its exact projected workspace",
+        { expected: workspace.path },
+      );
+    const registration = registrations.filter(
+      (item) => item.path === record.root,
+    );
+    if (
+      registration.length !== 1 ||
+      registration[0].prunable ||
+      registration[0].branch_ref !== workspace.branch_ref ||
+      registration[0].head !== branch.commit
+    )
+      throw new VNextWorkspaceError(
+        "TASK_RELOCATION_REGISTRATION",
+        "Missing or mismatched task registration. Inspect the branch and run git worktree repair before previewing again.",
+        { workspace: record.root, branch: workspace.branch_ref },
+      );
+    // Delivery closes an epoch, so it also supersedes a refresh in that epoch.
+    const previous = delivery.previous_receipts
+      .slice()
+      .reverse()
+      .find(
+        ({ receipt }) =>
+          receipt.kind === "verified_external" &&
+          receipt.epoch >= (state.base_refreshes?.at(-1)?.epoch || 0),
+      );
+    const head =
+      external?.head_commit ||
+      previous?.receipt.evidence.head_commit ||
+      workspace.baseline_head;
+    if (branch.commit !== head)
+      relocationError("Live branch tip differs from the recorded head", {
+        expected: head,
+        actual: branch.commit,
+      });
+  }
+  verifyRelocationRefs(state, lookup);
+  if (missing.size) {
+    const reason = "Archive is missing a retained branch or private task ref";
+    record.skipped = {
+      id,
+      path: record.statePath,
+      reason,
+      missing_refs: [...missing],
+      hint: "Restore the missing refs at their recorded targets, then preview again.",
+    };
+    for (const { field, old } of record.changes)
+      record.unchanged.push({ field, value: old, reason });
+    record.changes = [];
+    record.next = record.state;
+  }
+  if (location === "archive") return;
+  let binding;
+  try {
+    binding = verifyBoundWorkspace(root, workspace, RELOCATION_READ);
+  } catch (error) {
+    throw new VNextWorkspaceError(
+      error.code,
+      `${error.message}. Check the worktree registration and run git worktree repair if needed.`,
+      error.details,
+    );
+  }
+  if (binding.current_head !== branch.commit)
+    relocationError("Task HEAD changed while checking the workspace");
+  const run = state.verification.current;
+  if (run && (run.status === "active" || state.status === "verifying")) {
+    for (const check of run.checks) {
+      if (
+        check.workspace &&
+        !Object.hasOwn(run.outcomes, check.id) &&
+        withinRoot(root, check.workspace) &&
+        !realDirectory(check.workspace)
+      )
+        relocationError("A frozen check workspace is missing", {
+          check: check.id,
+          workspace: check.workspace,
+        });
+    }
+    // Preview may read status but must never build an index or write objects.
+    // Reproduce verification's complete source check only under the apply lock.
+    if (
+      statusDigest(binding.path, id, run.source_tree, RELOCATION_READ) !==
+        run.source_digest ||
+      (locked && frozenRelocationTree(binding, id) !== run.source_tree)
+    )
+      throw new VNextWorkspaceError(
+        "VERIFICATION_SOURCE_DRIFT",
+        "The relocated workspace cannot reproduce the frozen verification source",
+      );
+    verifyBaseRefreshReviewTree(binding, state, run.source_tree);
+  }
+}
+
+function realDirectory(directory) {
+  const stat = fs.lstatSync(directory, { throwIfNoEntry: false });
+  if (!stat) return false;
+  if (!stat.isDirectory() || fs.realpathSync(directory) !== directory)
+    relocationError("Expected a physical directory without symbolic links", {
+      directory,
+    });
+  return true;
+}
+
+function relocationPreview(root, request, locked = false) {
+  const { from, to } = request;
+  const former = path.join(from, path.relative(to, root));
+  const integration = resolveWorkspaceIdentity(root, root, RELOCATION_READ);
+  const registrations = parseWorktreeRegistrations(
+    runGit(root, ["worktree", "list", "--porcelain", "-z"], RELOCATION_READ),
+  ).sort((a, b) => compareCodeUnits(a.path, b.path));
+  const refs = relocationRefs(root);
+  const context = { root, integration, registrations, refs, locked };
+  const blockers = [];
+  const records = [];
+  const outside = [];
+  const checkouts = new Set([root]);
+  function inspect(subject, operation) {
+    try {
+      operation();
+    } catch (error) {
+      blockers.push({
+        ...subject,
+        code: error.code || "INVALID_TASK_STATE",
+        message: error.message,
+        ...error.details,
+      });
+    }
+  }
+  for (const registration of registrations) {
+    const checkout = registration.path;
+    if (!withinRoot(root, checkout)) outside.push(registration);
+    if (registration.bare) continue;
+    inspect({ path: checkout }, () => {
+      if (!realDirectory(checkout) || registration.prunable) {
+        blockers.push({
+          path: checkout,
+          branch: registration.branch_ref,
+          code: "TASK_RELOCATION_REGISTRATION",
+          message:
+            "Missing or stale registration. Run git worktree repair for moved worktrees, then preview again.",
+        });
+      } else checkouts.add(checkout);
+    });
+  }
+  const nested = path.join(root, ".do", "worktrees");
+  inspect({ path: nested }, () => {
+    assertTaskWorktreeParents(root);
+    if (!realDirectory(nested)) return;
+    for (const entry of fs.readdirSync(nested, { withFileTypes: true })) {
+      if (!entry.isDirectory() && !entry.isSymbolicLink()) continue;
+      const checkout = path.join(nested, entry.name);
+      inspect({ path: checkout }, () => {
+        if (realDirectory(checkout)) checkouts.add(checkout);
+      });
+    }
+  });
+
+  function readRecord(entry) {
+    const { id, directory, statePath, location } = entry;
+    inspect({ id, path: statePath }, () => {
+      if (
+        !TASK_ID_PATTERN.test(id) ||
+        !realDirectory(directory) ||
+        !fs.lstatSync(statePath, { throwIfNoEntry: false })?.isFile()
+      )
+        relocationError(
+          "Expected a task ID and regular state.json under real parents",
+        );
+      const bytes = fs.readFileSync(statePath);
+      const text = bytes.toString("utf8");
+      if (!Buffer.from(text).equals(bytes))
+        relocationError("Task state must be valid UTF-8");
+      const state = validateStoredState(JSON.parse(text), id);
+      const replica = location === "archive" && entry.root !== root;
+      const record = { ...entry, state, replica, before: sha256(bytes) };
+      records.push(record);
+      Object.assign(record, projectTaskPaths(record, former, root));
+      if (location === "archive")
+        validateCompletedArchive(directory, null, {
+          directory,
+          state,
+          archived: true,
+        });
+      if (!replica) verifyRelocationRecord(record, context);
+    });
+  }
+  for (const checkout of [...checkouts].sort()) {
+    const parent = path.join(checkout, ".do");
+    inspect({ path: parent }, () => {
+      if (!realDirectory(parent)) return;
+      for (const location of ["live", "archive"]) {
+        if (location === "live" && !withinRoot(root, checkout)) continue;
+        const container = path.join(
+          parent,
+          location === "live" ? "tasks" : TASK_ARCHIVES_DIRECTORY,
+        );
+        inspect({ path: container }, () => {
+          if (realDirectory(container))
+            scanTaskContainer(checkout, container, location, readRecord);
+        });
+      }
+    });
+  }
+
+  records.sort((a, b) => compareCodeUnits(a.statePath, b.statePath));
+  const owners = new Map();
+  for (const record of records) {
+    if (record.replica) continue;
+    if (owners.has(record.id))
+      blockers.push({
+        code: "TASK_ID_AMBIGUOUS",
+        id: record.id,
+        path: record.statePath,
+        message: "Multiple task state files claim the same task",
+        other: owners.get(record.id).statePath,
+      });
+    owners.set(record.id, record);
+  }
+  for (const record of records) {
+    if (!record.replica) continue;
+    const owner = owners.get(record.id);
+    const authority = record.state.cleanup?.archive_path;
+    if (
+      !authority ||
+      (!owner && !withinRoot(former, authority) && !withinRoot(root, authority))
+    )
+      continue;
+    const expected = taskArchivePath(root, record.id);
+    if (
+      owner?.location !== "archive" ||
+      owner.next?.cleanup?.archive_path !== expected ||
+      authority !== expected
+    )
+      blockers.push({
+        code: "TASK_ID_AMBIGUOUS",
+        id: record.id,
+        replica: record.directory,
+        recorded_authority: authority,
+        expected_authority: expected,
+        message:
+          "Resolve the extra archive copy separately, for example by switching its checkout to a revision without the copy when safe. Then preview again.",
+      });
+  }
+  // An older repair base can retain its ref and tree without a commit field.
+  // Bind the observed private targets too, even for an equal-tree ref change.
+  const targets = [...refs].filter(
+    ([name]) =>
+      name.startsWith("refs/do/tasks/") && owners.has(name.split("/")[3]),
+  );
+  function digest(projected) {
+    const files = records.map(({ statePath, changes, next, before, skipped }) => [
+      statePath,
+      skipped?.missing_refs,
+      projected && changes.length
+        ? sha256(`${JSON.stringify(next, null, 2)}\n`)
+        : before,
+    ]);
+    return sha256(
+      JSON.stringify({ from, to, integration, registrations, targets, files }),
+    );
+  }
+  const report = {
+    from,
+    to,
+    integration_root: root,
+    former_root: former,
+    outside_registrations: outside,
+    skipped: records.flatMap((record) => record.skipped || []),
+    files: records.map(({ id, location, statePath, changes, unchanged }) => ({
+      id,
+      location,
+      path: statePath,
+      changes,
+      unchanged,
+    })),
+    blockers,
+    apply: blockers.length
+      ? null
+      : { before: digest(false), after: digest(true) },
+  };
+  return { report, records };
+}
+
+function checkRelocationPreview(preview, apply) {
+  const { report, records } = preview;
+  if (report.blockers.length)
+    throw new VNextWorkspaceError(
+      "TASK_RELOCATION_BLOCKED",
+      "Resolve relocation blockers and preview again",
+      { blockers: report.blockers },
+    );
+  const changed = records.filter((record) => record.changes.length);
+  const current = report.apply;
+  if (
+    current.after !== apply.after ||
+    (current.before !== apply.before && changed.length)
+  )
+    throw new VNextWorkspaceError(
+      "TASK_RELOCATION_STALE",
+      "The repository or state changed since the preview. Preview again.",
+    );
+  return changed;
+}
+
+function relocateTaskPaths({ cwd, request }) {
+  const { from, to, apply = false } = request || {};
+  if (
+    ![from, to].every(
+      (value) =>
+        typeof value === "string" &&
+        !value.includes("\0") &&
+        path.isAbsolute(value) &&
+        path.resolve(value) === value,
+    ) ||
+    Object.keys(request).some(
+      (key) => !["from", "to", "apply"].includes(key),
+    ) ||
+    (apply !== false &&
+      (!apply ||
+        Object.keys(apply).length !== 2 ||
+        ![apply.before, apply.after].every(
+          (value) => typeof value === "string" && /^[a-f0-9]{64}$/.test(value),
+        )))
+  )
+    throw new VNextWorkspaceError(
+      "INVALID_TASK_RELOCATION",
+      "Provide normalized absolute from and to prefixes and omit apply, use false or echo both preview digests",
+    );
+  const root = canonicalExistingDirectory(cwd);
+  if (!withinRoot(to, root))
+    relocationError("The integration checkout must be under to", { root, to });
+  const preview = relocationPreview(root, request);
+  if (!apply) return preview.report;
+  const completed = [];
+  if (!checkRelocationPreview(preview, apply).length)
+    return { ...preview.report, completed };
+
+  const archiveParent = path.join(root, ".do", TASK_ARCHIVES_DIRECTORY);
+  const locks = [];
+  try {
+    if (realDirectory(archiveParent))
+      locks.push(acquireTaskStateLock(archiveParent));
+    else if (
+      preview.records.some(
+        (entry) => entry.location === "archive" && !entry.replica,
+      )
+    )
+      relocationError("The archive parent disappeared before locking");
+    for (const record of preview.records) {
+      if (record.location !== "live") continue;
+      if (!realDirectory(record.directory))
+        relocationError("The live task disappeared before locking", {
+          directory: record.directory,
+        });
+      locks.push(acquireTaskStateLock(record.directory));
+    }
+    const current = relocationPreview(root, request, true);
+    const changed = checkRelocationPreview(current, apply);
+    try {
+      for (const record of changed) {
+        if (record.location === "live")
+          writeLockedTaskState(record, record.next);
+        else writeJsonReplace(record.statePath, record.next, archiveParent);
+        completed.push(record.statePath);
+      }
+      for (const record of current.records) {
+        if (record.location === "archive")
+          validateCompletedArchive(record.directory, record.next);
+      }
+    } catch (error) {
+      throw new VNextWorkspaceError(
+        "TASK_RELOCATION_INCOMPLETE",
+        "State replacement or archive validation failed. Preview again before continuing.",
+        { completed, cause: error.message },
+      );
+    }
+    return { ...current.report, completed };
+  } finally {
+    for (const lock of locks.reverse()) lock.release();
+  }
 }
 
 function identityClaimsFromInvalidState(state) {
@@ -843,9 +1650,9 @@ function archiveEntries(directory) {
     .sort((left, right) => compareCodeUnits(left.path, right.path));
 }
 
-function validateCompletedArchive(directory, expectedState = null) {
+function validateCompletedArchive(directory, expectedState = null, parsedTask) {
   const taskId = path.basename(directory);
-  const task = readArchivedTask(directory, taskId);
+  const task = parsedTask || readArchivedTask(directory, taskId);
   const state = task.state;
   if (
     state.cleanup?.status !== "completed" ||
@@ -1291,16 +2098,27 @@ function createTaskWorktree(options) {
   }
 }
 
-function writeJsonReplace(filePath, value) {
+function writeJsonReplace(
+  filePath,
+  value,
+  stagingDirectory = path.dirname(filePath),
+) {
   const temporary = path.join(
-    path.dirname(filePath),
+    stagingDirectory,
     `.${path.basename(filePath)}.${process.pid}.${crypto.randomUUID()}.tmp`,
   );
-  fs.writeFileSync(temporary, `${JSON.stringify(value, null, 2)}\n`, {
-    flag: "wx",
-    mode: 0o600,
-  });
-  fs.renameSync(temporary, filePath);
+  const fd = fs.openSync(temporary, "wx", 0o600);
+  try {
+    try {
+      fs.writeFileSync(fd, `${JSON.stringify(value, null, 2)}\n`);
+    } finally {
+      fs.closeSync(fd);
+    }
+    fs.renameSync(temporary, filePath);
+  } catch (error) {
+    fs.unlinkSync(temporary);
+    throw error;
+  }
 }
 
 function ensureExcludePattern(repository, pattern, codePrefix) {
@@ -1865,12 +2683,43 @@ function cleanupTaskWorktree(options) {
     );
   }
 
+  const archiveParent = path.dirname(archive);
+  fs.mkdirSync(archiveParent, { recursive: true });
+  const lock = acquireTaskStateLock(archiveParent);
+  try {
+    return publishCleanup(options, {
+      integration,
+      lifecycle,
+      head,
+      archive,
+      task,
+      pendingState,
+      selection,
+      snapshot,
+    });
+  } finally {
+    lock.release();
+  }
+}
+
+function publishCleanup(
+  options,
+  {
+    integration,
+    lifecycle,
+    head,
+    archive,
+    task,
+    pendingState,
+    selection,
+    snapshot,
+  },
+) {
   let archivedTask;
   if (fs.existsSync(archive)) {
     archivedTask = validateCompletedArchive(archive, pendingState);
   } else {
     const archiveParent = path.dirname(archive);
-    fs.mkdirSync(archiveParent, { recursive: true });
     const staging = path.join(
       archiveParent,
       `.${options.taskId}.${process.pid}.${crypto.randomUUID()}.tmp`,
@@ -2006,6 +2855,15 @@ function reopenArchivedTaskWorktree(options) {
       task: located,
     };
   }
+  const lock = acquireTaskStateLock(path.dirname(located.directory));
+  try {
+    return restoreArchivedTask(options, located);
+  } finally {
+    lock.release();
+  }
+}
+
+function restoreArchivedTask(options, located) {
   const archived = validateCompletedArchive(located.directory);
   const state = archived.state;
   const cleanup = state.cleanup;
@@ -2207,11 +3065,11 @@ function symbolicBranch(workspacePath) {
   return result.stdout.trim();
 }
 
-function headCommit(workspacePath) {
+function headCommit(workspacePath, options = {}) {
   const result = runGitRaw(
     workspacePath,
     ["rev-parse", "--verify", "HEAD^{commit}"],
-    { allowFailure: true },
+    { ...options, allowFailure: true },
   );
   if (result.status !== 0 || !/^[0-9a-f]{40,64}$/.test(result.stdout.trim())) {
     throw new VNextWorkspaceError(
@@ -2241,9 +3099,9 @@ function gitPath(workspacePath, marker) {
   return path.isAbsolute(value) ? value : path.resolve(workspacePath, value);
 }
 
-function assertSafeGitState(workspacePath) {
+function assertSafeGitState(workspacePath, options = {}) {
   symbolicBranch(workspacePath);
-  headCommit(workspacePath);
+  headCommit(workspacePath, options);
   for (const [marker, operation] of GIT_OPERATION_MARKERS) {
     if (fs.existsSync(gitPath(workspacePath, marker))) {
       throw new VNextWorkspaceError(
@@ -2254,6 +3112,7 @@ function assertSafeGitState(workspacePath) {
     }
   }
   const unmerged = runGit(workspacePath, ["ls-files", "-u", "-z"], {
+    ...options,
     encoding: null,
   });
   if (unmerged.length > 0) {
@@ -2300,13 +3159,17 @@ function resolveRegisteredWorkspace(primaryPath, selectedPath) {
   };
 }
 
-function resolveWorkspaceIdentity(primaryPath, selectedPath = primaryPath) {
+function resolveWorkspaceIdentity(
+  primaryPath,
+  selectedPath = primaryPath,
+  options,
+) {
   const identity = resolveRegisteredWorkspace(primaryPath, selectedPath);
-  assertSafeGitState(identity.path);
+  assertSafeGitState(identity.path, options);
   return {
     ...identity,
     branch_ref: symbolicBranch(identity.path),
-    head: headCommit(identity.path),
+    head: headCommit(identity.path, options),
   };
 }
 
@@ -2384,8 +3247,9 @@ function createSnapshotCommit(
   ).trim();
 }
 
-function exactRefTarget(workspacePath, ref) {
+function exactRefTarget(workspacePath, ref, options = {}) {
   const result = runGitRaw(workspacePath, ["rev-parse", "--verify", ref], {
+    ...options,
     allowFailure: true,
   });
   return result.status === 0 ? result.stdout.trim() : null;
@@ -2450,14 +3314,18 @@ function captureWorkspaceBaseline(options) {
   };
 }
 
-function verifyObject(workspacePath, object, expectedType, field) {
+function verifyObject(workspacePath, object, expectedType, field, options) {
   if (typeof object !== "string" || !/^[0-9a-f]{40,64}$/.test(object)) {
     throw new VNextWorkspaceError(
       "INVALID_WORKSPACE_BASELINE",
       `${field} must be a full Git object id`,
     );
   }
-  const type = runGit(workspacePath, ["cat-file", "-t", object]).trim();
+  const type = runGit(
+    workspacePath,
+    ["cat-file", "-t", object],
+    options,
+  ).trim();
   if (type !== expectedType) {
     throw new VNextWorkspaceError(
       "INVALID_WORKSPACE_BASELINE",
@@ -2467,14 +3335,14 @@ function verifyObject(workspacePath, object, expectedType, field) {
   }
 }
 
-function verifyBoundWorkspace(cwd, binding) {
+function verifyBoundWorkspace(cwd, binding, options = {}) {
   if (!binding) {
     throw new VNextWorkspaceError(
       "WORKSPACE_ADOPTION_REQUIRED",
       "This task has no authoritative Git boundary",
     );
   }
-  const identity = resolveWorkspaceIdentity(cwd, binding.path);
+  const identity = resolveWorkspaceIdentity(cwd, binding.path, options);
   for (const [field, actual] of [
     ["repository", identity.repository],
     ["git_dir", identity.git_dir],
@@ -2488,15 +3356,32 @@ function verifyBoundWorkspace(cwd, binding) {
       );
     }
   }
-  verifyObject(identity.path, binding.baseline_head, "commit", "baseline_head");
-  verifyObject(identity.path, binding.baseline_tree, "tree", "baseline_tree");
+  verifyObject(
+    identity.path,
+    binding.baseline_head,
+    "commit",
+    "baseline_head",
+    options,
+  );
+  verifyObject(
+    identity.path,
+    binding.baseline_tree,
+    "tree",
+    "baseline_tree",
+    options,
+  );
   verifyObject(
     identity.path,
     binding.baseline_snapshot_commit,
     "commit",
     "baseline_snapshot_commit",
+    options,
   );
-  const refTarget = exactRefTarget(identity.path, binding.baseline_ref);
+  const refTarget = exactRefTarget(
+    identity.path,
+    binding.baseline_ref,
+    options,
+  );
   if (refTarget !== binding.baseline_snapshot_commit) {
     throw new VNextWorkspaceError(
       "WORKSPACE_BASELINE_REF_CHANGED",
@@ -2508,12 +3393,11 @@ function verifyBoundWorkspace(cwd, binding) {
       },
     );
   }
-  const commitTree = runGit(identity.path, [
-    "show",
-    "-s",
-    "--format=%T",
-    binding.baseline_snapshot_commit,
-  ]).trim();
+  const commitTree = runGit(
+    identity.path,
+    ["show", "-s", "--format=%T", binding.baseline_snapshot_commit],
+    options,
+  ).trim();
   if (commitTree !== binding.baseline_tree) {
     throw new VNextWorkspaceError(
       "WORKSPACE_BASELINE_REF_CHANGED",
@@ -2523,7 +3407,7 @@ function verifyBoundWorkspace(cwd, binding) {
   const related = runGitRaw(
     identity.path,
     ["merge-base", "--is-ancestor", binding.baseline_head, identity.head],
-    { allowFailure: true },
+    { ...options, allowFailure: true },
   );
   if (related.status !== 0) {
     throw new VNextWorkspaceError(
@@ -3754,6 +4638,7 @@ module.exports = {
   parseWorktreePaths,
   parseWorktreeRegistrations,
   recoverTaskWorktreeCreate,
+  relocateTaskPaths,
   repositoryIdentity,
   reopenArchivedTaskWorktree,
   readReviewScope,
