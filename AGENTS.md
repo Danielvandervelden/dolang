@@ -252,6 +252,13 @@ than 500 combined lines is a hard gate: compact or split the task.
   source-writable transitions invalidate it, and only `finish-verification`
   reaches ready. Direct has one optional separate code review; a verified
   blocker promotes to Managed without a Direct correction loop.
+- After pending Direct review, a fully accounted failed run resumes at
+  `resolve_direct_verification_failure`. For a defect, transition
+  `verifying -> executing`, fix it inline, then `executing -> verifying`
+  and `begin-verification`. For an unrelated failure, `restart-verification`
+  records explicit user approval of adequate replacement checks against the
+  exact failed run on unchanged source. It requires fresh outcomes. Plain
+  Direct `begin-verification` remains available and carries no restart decision.
 - A failed Managed verification run is replaced without repair only through
   an explicit, audited no-source-change decision on the latest approved
   tree. A finished no-op repair with an unmet review also requires the same

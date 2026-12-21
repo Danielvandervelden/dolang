@@ -127,11 +127,14 @@ failures block, while exhausted optional Direct review is non-blocking.
 Review calls request the provider's native JSON Schema. A single unambiguous
 JSON envelope or Markdown JSON fence is accepted locally; approval with
 advisory findings keeps every finding and goes through coordinator adjudication.
-Rejected completed output is saved verbatim. Recovery corrects only that saved
-response's format from an empty workspace, without repeating the code or plan
-review. Corrections must preserve all findings and verdict meaning; missing or
-ambiguous substance fails closed. Each failed correction consumes the same
-bounded provider-retry allowance, and cold resume retains the original target.
+Rejected completed output is saved verbatim. For a Managed code review, the
+kernel requests format correction only when it can recover the findings and
+verdict unambiguously. Otherwise it retries a fresh review on the same ordinal
+and captured scope under `provider_retry`. Plan and Direct reviews keep format
+correction for rejected nonblank responses. Format correction runs in an empty
+workspace and must preserve every finding and the verdict's meaning. Each
+failed correction consumes the same bounded retry allowance, and cold resume
+retains the original target.
 
 If correction output was saved but task-state publication was interrupted, use
 `kernel.cjs replay-review-format --id <task-id> --request-json <json>` with

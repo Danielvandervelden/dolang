@@ -1206,7 +1206,205 @@ describe("benchmark-driven workflow adjustments", () => {
     failedVerification(root, directId);
     assert.equal(
       deriveTaskResume({ cwd: root, taskId: directId }).directive.action,
-      "complete_result",
+      "resolve_direct_verification_failure",
+    );
+  });
+
+  function directVerifyingTask(taskId, value = 2) {
+    const cwd = createRepository();
+    roots.push(cwd);
+    const { directory } = createBoundTask(cwd, taskId);
+    fs.writeFileSync(
+      path.join(directory, "task.md"),
+      "# Consumer\n\n## Goal\n\nUpdate the consumer.\n\n## Acceptance criteria\n\n- Return 2.\n\n## Non-goals\n\n- Delivery.\n\n## Test intent\n\n- Check the returned value.\n",
+    );
+    const options = { cwd, taskId };
+    transitionTask({
+      ...options,
+      expectedStatus: "scoped",
+      nextStatus: "executing",
+    });
+    fs.writeFileSync(
+      path.join(cwd, "consumer.js"),
+      `module.exports = ${value};\n`,
+    );
+    transitionTask({
+      ...options,
+      expectedStatus: "executing",
+      nextStatus: "verifying",
+    });
+    return { ...options, directory };
+  }
+
+  test("Direct failure precedes result completion and restarts with fresh outcomes through ready", () => {
+    const options = directVerifyingTask("direct-restart");
+    const { checks } = restartRequest(null);
+    failedVerification(options.cwd, options.taskId, checks);
+    const { state: before } = runVerificationCheck({
+      ...options,
+      checkId: "passing",
+    });
+    const failed = before.verification.current;
+    const directive = {
+      boundary: "verification",
+      action: "resolve_direct_verification_failure",
+      verification_epoch_id: failed.id,
+      failed_check_ids: ["bounded-semantic-acceptance"],
+    };
+    assert.deepEqual(deriveTaskResume(options).directive, directive);
+    fs.writeFileSync(
+      path.join(options.directory, "result.md"),
+      "# Result\n\nUpdated the consumer.\n",
+    );
+    assert.deepEqual(deriveTaskResume(options).directive, directive);
+    const request = restartRequest(failed);
+    const result = verificationCli(options, "restart-verification", request);
+    assert.equal(result.status, 0, result.stderr);
+    const { state, verification, artifact } = JSON.parse(result.stdout);
+    assert.deepEqual(state.reviews, before.reviews);
+    assert.deepEqual(state.direct_review, before.direct_review);
+    assert.notEqual(verification.id, failed.id);
+    assert.equal(verification.source_tree, failed.source_tree);
+    assert.deepEqual(verification.outcomes, {});
+    const content = fs.readFileSync(artifact, "utf8");
+    const digest = crypto.createHash("sha256").update(content).digest("hex");
+    assert.equal(
+      verification.restart_evidence,
+      `reviews/verification-restart-${digest}.json`,
+    );
+    const evidence = JSON.parse(content);
+    assert.equal(evidence.reason, request.reason);
+    assert.deepEqual(evidence.superseded_verification, failed);
+    assert.deepEqual(evidence.superseded_corrections, []);
+    assert.deepEqual(evidence.pending_check_ids, []);
+    assert.equal(evidence.approved_scope, null);
+    assert.equal(evidence.repair_anchor, undefined);
+    assert.equal(evidence.new_verification_epoch_id, verification.id);
+    assert.deepEqual(evidence.new_verification_checks, verification.checks);
+    assert.throws(() => finishVerification(options), {
+      code: "VERIFICATION_INCOMPLETE",
+    });
+    runVerificationCheck({ ...options, checkId: "passing" });
+    assert.equal(finishVerification(options).state.status, "ready");
+  });
+
+  test("Direct restart refuses incomplete, passing, mismatched, drifted or review-pending runs without writes", () => {
+    const options = directVerifyingTask("direct-restart-refusal");
+    const reviews = path.join(options.directory, "reviews");
+    const refuse = (request, diagnostic) => {
+      const before = readTask(options).state;
+      const files = fs.readdirSync(reviews);
+      const result = verificationCli(options, "restart-verification", request);
+      assert.notEqual(result.status, 0);
+      assert.match(result.stderr, diagnostic);
+      assert.deepEqual(readTask(options).state, before);
+      assert.deepEqual(fs.readdirSync(reviews), files);
+    };
+    const { checks } = restartRequest(null);
+    beginVerification({ ...options, checks });
+    const passed = runVerificationCheck({ ...options, checkId: "passing" });
+    refuse(
+      restartRequest(passed.state.verification.current),
+      /VERIFICATION_RESTART_NOT_AVAILABLE/,
+    );
+    const partial = failedVerification(options.cwd, options.taskId, checks);
+    assert.equal(
+      deriveTaskResume(options).directive.action,
+      "account_verification_checks",
+    );
+    refuse(restartRequest(partial), /VERIFICATION_RESTART_NOT_AVAILABLE/);
+    const { state } = runVerificationCheck({ ...options, checkId: "passing" });
+    const failed = state.verification.current;
+    const request = restartRequest(failed);
+    refuse(
+      {
+        ...request,
+        current_verification: {
+          ...request.current_verification,
+          failed_check_ids: [],
+        },
+      },
+      /VERIFICATION_RESTART_RUN_MISMATCH/,
+    );
+    refuse(
+      { ...request, superseded_correction_digests: ["a".repeat(64)] },
+      /VERIFICATION_RESTART_CORRECTION_MISMATCH/,
+    );
+    const file = path.join(options.cwd, "consumer.js");
+    fs.writeFileSync(file, "module.exports = 3;\n");
+    refuse(request, /VERIFICATION_RESTART_SOURCE_UNPROVEN/);
+    fs.writeFileSync(file, "module.exports = 2;\n");
+    beginDirectReview(options);
+    assert.equal(
+      deriveTaskResume(options).directive.action,
+      "invoke_direct_review",
+    );
+    refuse(request, /VERIFICATION_RESTART_NOT_AVAILABLE/);
+  });
+
+  test("plain Direct begin replaces a failed restarted run without claiming its decision", () => {
+    const options = directVerifyingTask("direct-refreeze", 3);
+    const failed = failedVerification(options.cwd, options.taskId);
+    const result = verificationCli(
+      options,
+      "restart-verification",
+      restartRequest(failed),
+    );
+    assert.equal(result.status, 0, result.stderr);
+    const { state, outcome } = runVerificationCheck({
+      ...options,
+      checkId: "passing",
+    });
+    assert.equal(outcome.status, "failed");
+    assert.ok(state.verification.current.restart_evidence);
+    const { verification } = beginVerification({
+      ...options,
+      checks: [{ ...restartRequest(null).checks[0], id: "consumer-value" }],
+    });
+    assert.notEqual(verification.id, state.verification.current.id);
+    assert.equal(Object.hasOwn(verification, "restart_evidence"), false);
+  });
+
+  test("Direct source correction invalidates the run and verifies the edit inline", () => {
+    const options = directVerifyingTask("direct-source-fix", 3);
+    const { checks } = restartRequest(null);
+    beginVerification({ ...options, checks });
+    const { state, outcome } = runVerificationCheck({
+      ...options,
+      checkId: "passing",
+    });
+    assert.equal(outcome.status, "failed");
+    assert.throws(
+      () =>
+        recordCorrectionFailure({
+          ...options,
+          request: { source: "user", feedback: "Correct the consumer value." },
+        }),
+      { code: "CORRECTION_FAILURE_NOT_AVAILABLE" },
+    );
+    const executing = transitionTask({
+      ...options,
+      expectedStatus: "verifying",
+      nextStatus: "executing",
+    });
+    assert.equal(executing.state.verification.current, null);
+    fs.writeFileSync(
+      path.join(options.cwd, "consumer.js"),
+      "module.exports = 2;\n",
+    );
+    transitionTask({
+      ...options,
+      expectedStatus: "executing",
+      nextStatus: "verifying",
+    });
+    const { verification } = beginVerification({ ...options, checks });
+    assert.notEqual(
+      verification.source_tree,
+      state.verification.current.source_tree,
+    );
+    assert.equal(
+      runVerificationCheck({ ...options, checkId: "passing" }).outcome.status,
+      "passed",
     );
   });
 

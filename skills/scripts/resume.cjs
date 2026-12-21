@@ -286,6 +286,40 @@ function inspectTaskArtifacts(task) {
   return evidence;
 }
 
+function verificationDirective({ state, directory }, evidence) {
+  const current = state.verification.current;
+  if (
+    !current ||
+    !current.checks.every(({ id }) => Object.hasOwn(current.outcomes, id))
+  ) {
+    return {
+      boundary: "verification",
+      action: current ? "account_verification_checks" : "begin_verification",
+    };
+  }
+  const failed = Object.keys(current.outcomes)
+    .filter((id) => current.outcomes[id].status === "failed")
+    .sort();
+  if (failed.length) {
+    return {
+      boundary: "verification",
+      action:
+        state.mode === "direct"
+          ? "resolve_direct_verification_failure"
+          : "record_verified_failure_or_obtain_user_decision",
+      verification_epoch_id: current.id,
+      failed_check_ids: failed,
+    };
+  }
+  return evidence.result_ready
+    ? { boundary: "verification", action: "finish_verification" }
+    : {
+        boundary: "result",
+        action: "complete_result",
+        artifact: path.join(directory, "result.md"),
+      };
+}
+
 function deriveTaskResume(options) {
   if (typeof options.taskId !== "string" || options.taskId.length === 0) {
     throw new VNextResumeError(
@@ -441,25 +475,7 @@ function deriveTaskResume(options) {
                 ? { format_recovery: state.direct_review.format_recovery }
                 : {}),
             }
-          : !(
-                state.verification.current?.status === "completed" ||
-                (state.verification.current?.status === "active" &&
-                  Object.keys(state.verification.current.outcomes).length ===
-                    state.verification.current.checks.length)
-              )
-            ? {
-                boundary: "verification",
-                action: state.verification.current
-                  ? "account_verification_checks"
-                  : "begin_verification",
-              }
-            : !evidence.result_ready
-              ? {
-                  boundary: "result",
-                  action: "complete_result",
-                  artifact: path.join(task.directory, "result.md"),
-                }
-              : { boundary: "verification", action: "finish_verification" };
+          : verificationDirective(task, evidence);
     } else if (state.reviews.pending_adjudication?.kind === "code") {
       const pending = state.reviews.pending_adjudication;
       const ordinal = pending.ordinal;
@@ -508,44 +524,8 @@ function deriveTaskResume(options) {
         kind: "code",
         ordinal: state.reviews.code_review.used + 1,
       };
-    } else if (
-      state.verification.current &&
-      state.verification.current.checks.every(
-        (check) => state.verification.current.outcomes[check.id],
-      ) &&
-      Object.values(state.verification.current.outcomes).some(
-        (outcome) => outcome.status === "failed",
-      )
-    ) {
-      directive = {
-        boundary: "verification",
-        action: "record_verified_failure_or_obtain_user_decision",
-        verification_epoch_id: state.verification.current.id,
-        failed_check_ids: Object.keys(state.verification.current.outcomes)
-          .filter(
-            (id) => state.verification.current.outcomes[id].status === "failed",
-          )
-          .sort(),
-      };
     } else {
-      directive =
-        state.verification.current?.status === "completed" ||
-        (state.verification.current?.status === "active" &&
-          Object.keys(state.verification.current.outcomes).length ===
-            state.verification.current.checks.length)
-          ? !evidence.result_ready
-            ? {
-                boundary: "result",
-                action: "complete_result",
-                artifact: path.join(task.directory, "result.md"),
-              }
-            : { boundary: "verification", action: "finish_verification" }
-          : {
-              boundary: "verification",
-              action: state.verification.current
-                ? "account_verification_checks"
-                : "begin_verification",
-            };
+      directive = verificationDirective(task, evidence);
     }
   } else if (state.status === "blocked") {
     directive = state.provider_blocker

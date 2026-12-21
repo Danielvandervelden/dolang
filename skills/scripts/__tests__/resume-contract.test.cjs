@@ -44,6 +44,7 @@ describe("vNext resume skill contract", () => {
       assert.match(task, /begin-verification --id/);
       assert.match(task, /`complete_result` edits the returned `result\.md`/);
       assert.match(task, /finish-verification --id/);
+      assert.match(task, /resolve_direct_verification_failure/);
       assert.match(task, /record_verified_failure_or_obtain_user_decision/);
       assert.match(task, /record-correction-failure --id/);
       const managedCycle = task.match(
@@ -93,6 +94,7 @@ describe("vNext resume skill contract", () => {
       assert.match(continued, /stop_owned_uat_server/);
       assert.match(continued, /delivered work opens the next\s+revision epoch/);
       assert.match(continued, /closed-epoch count/);
+      assert.match(continued, /resolve_direct_verification_failure/);
       assert.match(
         continued,
         /record_verified_failure_or_obtain_user_decision/,

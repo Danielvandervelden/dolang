@@ -215,7 +215,7 @@ function beginVerification(options) {
     );
   }
   const { epoch } = prepareVerification(task, options);
-  if (current?.restart_evidence) {
+  if (task.state.mode === "managed" && current?.restart_evidence) {
     if (epoch.source_tree !== current.source_tree) {
       fail(
         "VERIFICATION_SOURCE_DRIFT",
@@ -327,33 +327,38 @@ function restartVerification(options) {
   const reviews = state.reviews;
   const request = options.request;
   validateRestartRequest(request);
-  if (state.mode !== "managed") {
-    fail(
-      "VERIFICATION_RESTART_NOT_AVAILABLE",
-      "Only Managed tasks can restart verification with a user decision",
-    );
-  }
+  const direct = state.mode === "direct";
   if (
     state.provider_blocker ||
     state.workflow_blocker ||
-    reviews.correction ||
-    reviews.unresolved_plan_blockers.length
+    (direct
+      ? state.direct_review.status === "pending"
+      : reviews.correction || reviews.unresolved_plan_blockers.length)
   ) {
     fail(
       "VERIFICATION_RESTART_NOT_AVAILABLE",
-      "Restart requires Managed verification without a live correction, unresolved plan blocker, or provider/workflow blocker",
+      direct
+        ? "Finish the pending Direct review and resolve provider/workflow blockers before restart"
+        : "Restart requires Managed verification without a live correction, unresolved plan blocker, or provider/workflow blocker",
     );
   }
   const current = state.verification.current;
   const live = bindRestartRun(current, request.current_verification);
-  const approved = reviews.latest_approved_scope;
+  const approved = direct ? null : reviews.latest_approved_scope;
   const anchor = reviews.latest_repair_anchor;
   const pending = reviews.pending_adjudication;
   const used = reviews.code_review.used;
   const minimum = reviews.minimum_adjudication.code;
-  const legacyRepair = used < minimum;
+  const legacyRepair = !direct && used < minimum;
   const epochNumber = state.revision_epochs.current.number;
-  if (
+  if (direct) {
+    if (!live?.failed_check_ids.length || live.pending_check_ids.length) {
+      fail(
+        "VERIFICATION_RESTART_NOT_AVAILABLE",
+        "Direct restart requires a fully accounted current run with at least one failed check",
+      );
+    }
+  } else if (
     legacyRepair
       ? minimum !== used + 1 ||
         !anchor ||
@@ -377,8 +382,11 @@ function restartVerification(options) {
       "VERIFICATION_RESTART_NOT_AVAILABLE",
       "Restart requires a failed run after review, or a finished no-op repair with carried evidence and no review activity beyond its optional unused reservation",
     );
-  }
-  if (!approved || approved.ordinal !== used || approved.epoch !== epochNumber) {
+  } else if (
+    !approved ||
+    approved.ordinal !== used ||
+    approved.epoch !== epochNumber
+  ) {
     fail(
       "VERIFICATION_RESTART_SOURCE_UNPROVEN",
       "Restart requires an approved scope from the latest adjudicated code review in this revision epoch; resolve code review first",
@@ -394,9 +402,11 @@ function restartVerification(options) {
       "Verification reviews must be a real directory",
     );
   }
-  const corrections = reviews.unresolved_code_blockers.map((blocker) =>
-    readCodeCorrectionEvidence(task, blocker),
-  );
+  const corrections = direct
+    ? []
+    : reviews.unresolved_code_blockers.map((blocker) =>
+        readCodeCorrectionEvidence(task, blocker),
+      );
   if (
     !sameSet(
       request.superseded_correction_digests,
@@ -405,7 +415,9 @@ function restartVerification(options) {
   ) {
     fail(
       "VERIFICATION_RESTART_CORRECTION_MISMATCH",
-      "The user decision must name every carried verification-related correction digest exactly",
+      direct
+        ? "Direct restart requires an empty superseded_correction_digests list"
+        : "The user decision must name every carried verification-related correction digest exactly",
     );
   }
   const { epoch, binding } = prepareVerification(task, {
@@ -413,9 +425,10 @@ function restartVerification(options) {
     checks: request.checks,
   });
   const proofError = "VERIFICATION_RESTART_SOURCE_UNPROVEN";
-  const approvedTree = verifyApprovedReviewTree(binding, state, proofError);
   if (
-    epoch.source_tree !== approvedTree ||
+    (!direct &&
+      epoch.source_tree !==
+        verifyApprovedReviewTree(binding, state, proofError)) ||
     (current && epoch.source_tree !== current.source_tree) ||
     (legacyRepair &&
       epoch.source_tree !==
@@ -423,7 +436,9 @@ function restartVerification(options) {
   ) {
     fail(
       proofError,
-      "Source differs from the approved review, the current verification run, or the required repair anchor; use real repair and code review for changed source",
+      direct
+        ? "Source differs from the failed Direct run. Return to execution for source corrections and begin fresh verification."
+        : "Source differs from the approved review, the current verification run, or the required repair anchor; use real repair and code review for changed source",
     );
   }
   const evidence = {
@@ -450,7 +465,7 @@ function restartVerification(options) {
   writeReviewArtifact(artifact, content);
   const restarted = persistVerification(task, epoch, {
     ...reviews,
-    unresolved_code_blockers: [],
+    ...(!direct && { unresolved_code_blockers: [] }),
     ...(legacyRepair && {
       pending_adjudication: null,
       minimum_adjudication: { ...reviews.minimum_adjudication, code: used },
