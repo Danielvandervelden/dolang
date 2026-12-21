@@ -416,11 +416,18 @@ reviewer. Check the exit status before passing stdout to the reviewer. Do not
 pipe an unchecked brief command directly into a provider launch.
 
 Managed and Direct `code_review` briefs have a shared 256 KiB UTF-8 budget.
-They retain the complete changed-file list and can replace large patch
-sections with a path, byte count, SHA-256 digest and read-only display range.
-Pass the successful brief as emitted. The reviewer can inspect the specified
-display lines with paged `Read` (`offset` and `limit`) without a shell. The
-display does not replace the canonical scope or open it to changes.
+Repository instructions, the task contract, Managed plan pattern evidence
+and the complete changed-file list stay inline. To fit the budget, the kernel
+first replaces large patch sections with a path, byte count, SHA-256 digest
+and read-only display range. Only if that is insufficient does it replace
+configured project documents, largest first, until the brief fits. Each
+reference names the original document, its byte count and SHA-256 digest,
+and an exact read-only copy in the task's `reviews/` directory.
+
+Pass the successful brief as emitted. Reviewers can inspect the specified
+display lines and named document copies with paged `Read` (`offset` and
+`limit`) without a shell. These derived files never change or widen the
+canonical review scope.
 
 On `CODE_REVIEW_BRIEF_TOO_LARGE`, no prompt was produced. Do not invoke a
 reviewer or record a provider result. Shorten or omit optional `test_evidence`

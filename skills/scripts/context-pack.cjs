@@ -169,8 +169,9 @@ function readAuthoritativeFile(filePath, label) {
       { path: filePath },
     );
   }
-  const content = fs.readFileSync(filePath, "utf8");
-  if (!content.trim()) {
+  const content = fs.readFileSync(filePath);
+  const text = content.toString("utf8").trim();
+  if (!text) {
     throw new VNextContextError(
       "PROJECT_CONTEXT_UNREADABLE",
       `${label} must remain non-empty: ${filePath}`,
@@ -184,7 +185,7 @@ function readAuthoritativeFile(filePath, label) {
       { path: filePath },
     );
   }
-  return content.trim();
+  return { content, text };
 }
 
 function readRepositoryInstruction(filePath) {
@@ -216,9 +217,12 @@ function readRepositoryInstruction(filePath) {
   return content.trim();
 }
 
-function projectContextSections(projectContext) {
+function appendProjectContext(sections, projectContext, reviewDocuments) {
   if (projectContext.status === "none_configured") {
-    return ["Authoritative project context: none configured by the workspace."];
+    sections.push(
+      "Authoritative project context: none configured by the workspace.",
+    );
+    return;
   }
   const sources = [
     ["Workspace database index", projectContext.database_index],
@@ -228,13 +232,12 @@ function projectContextSections(projectContext) {
       filePath,
     ]),
   ].filter(([, filePath]) => filePath !== null);
-  return sources.map(
-    ([label, filePath]) =>
-      `${label} (${filePath}):\n---\n${readAuthoritativeFile(
-        filePath,
-        label,
-      )}\n---`,
-  );
+  for (const [label, filePath] of sources) {
+    const { content, text } = readAuthoritativeFile(filePath, label);
+    const heading = `${label} (${filePath}):`;
+    reviewDocuments?.push({ index: sections.length, heading, content });
+    sections.push(`${heading}\n---\n${text}\n---`);
+  }
 }
 
 function backendEvidenceSection(task, request, activeAttempt) {
@@ -354,7 +357,13 @@ function publishReviewDisplay(filePath, content) {
   }
 }
 
-function renderCodeReviewBrief(sections, diffIndex, reviewScope, directory) {
+function renderCodeReviewBrief(
+  sections,
+  diffIndex,
+  reviewScope,
+  directory,
+  documents,
+) {
   const { patch, scope } = reviewScope;
   function render(diff, inspection = "") {
     sections[diffIndex] = `Scoped review diff:\n---\n${diff}\n---${inspection}`;
@@ -362,8 +371,8 @@ function renderCodeReviewBrief(sections, diffIndex, reviewScope, directory) {
   }
 
   // The kernel CLI appends one newline to the returned brief on stdout.
-  const mandatoryBytes = Buffer.byteLength(render("")) + 1;
-  const fullBytes = mandatoryBytes + Buffer.byteLength(patch.trim());
+  const contextBytes = Buffer.byteLength(render("")) + 1;
+  const fullBytes = contextBytes + Buffer.byteLength(patch.trim());
   if (fullBytes <= CODE_REVIEW_BRIEF_BUDGET) return render(patch.trim());
 
   const identity = scope.id
@@ -405,7 +414,7 @@ function renderCodeReviewBrief(sections, diffIndex, reviewScope, directory) {
   let measuredBytes = fullBytes;
   if (candidates.length > 0) {
     let elidedBytes =
-      mandatoryBytes +
+      contextBytes +
       Buffer.byteLength(patch) +
       Buffer.byteLength(inspection(unknownDigest));
     for (const candidate of candidates) {
@@ -413,7 +422,30 @@ function renderCodeReviewBrief(sections, diffIndex, reviewScope, directory) {
       elidedBytes -= candidate.savings;
       if (elidedBytes <= CODE_REVIEW_BRIEF_BUDGET) break;
     }
-    measuredBytes = Math.min(fullBytes, elidedBytes);
+    if (elidedBytes < fullBytes) measuredBytes = elidedBytes;
+    else selected.length = 0;
+  }
+
+  const copies = [];
+  if (measuredBytes > CODE_REVIEW_BRIEF_BUDGET) {
+    documents.sort(
+      (a, b) => b.content.length - a.content.length || a.index - b.index,
+    );
+    for (const { index, heading, content } of documents) {
+      const digest = sha256(content);
+      const copyPath = path.join(directory, `${identity}-document-${digest}.txt`);
+      const reference =
+        `${heading}\n[Document elided: ${content.length} bytes, SHA-256 ${digest}.]\n` +
+        `Current read-only context copy: ${copyPath}\n` +
+        "Inspect in small pages with Read offset and limit.";
+      const savings =
+        Buffer.byteLength(sections[index]) - Buffer.byteLength(reference);
+      if (savings <= 0) continue;
+      sections[index] = reference;
+      copies.push({ copyPath, content });
+      measuredBytes -= savings;
+      if (measuredBytes <= CODE_REVIEW_BRIEF_BUDGET) break;
+    }
   }
   if (measuredBytes > CODE_REVIEW_BRIEF_BUDGET) {
     const recovery = scope.patch_path
@@ -428,6 +460,17 @@ function renderCodeReviewBrief(sections, diffIndex, reviewScope, directory) {
       },
     );
   }
+
+  if (fs.realpathSync(directory) !== directory) {
+    throw new VNextContextError(
+      "CODE_REVIEW_DISPLAY_CONFLICT",
+      `The derived code-review display requires the task's real reviews directory: ${directory}`,
+    );
+  }
+  for (const { copyPath, content } of copies) {
+    publishReviewDisplay(copyPath, content);
+  }
+  if (selected.length === 0) return render(patch.trim());
 
   const view = [];
   const diff = [];
@@ -448,12 +491,6 @@ function renderCodeReviewBrief(sections, diffIndex, reviewScope, directory) {
   const content = Buffer.from(view.join(""));
   const digest = sha256(content);
   const brief = render(diff.join(""), inspection(digest));
-  if (fs.realpathSync(directory) !== directory) {
-    throw new VNextContextError(
-      "CODE_REVIEW_DISPLAY_CONFLICT",
-      `The derived code-review display requires the task's real reviews directory: ${directory}`,
-    );
-  }
   publishReviewDisplay(displayPath(digest), content);
   return brief;
 }
@@ -667,11 +704,14 @@ function buildContextPack(options) {
     ...(instructionSections.length > 0
       ? instructionSections
       : ["Repository instructions: none found."]),
-    ...projectContextSections(task.state.project_context),
+  ];
+  const reviewDocuments = reviewScope ? [] : null;
+  appendProjectContext(sections, task.state.project_context, reviewDocuments);
+  sections.push(
     `Canonical task contract (${taskPath}):\n---\n${fs
       .readFileSync(taskPath, "utf8")
       .trim()}\n---`,
-  ];
+  );
   if (includePlan) {
     sections.push(
       `Canonical current plan (${planPath}):\n---\n${fs
@@ -738,6 +778,7 @@ function buildContextPack(options) {
         path.relative(cwd, task.directory),
         "reviews",
       ),
+      reviewDocuments,
     );
   }
   return `${sections.join("\n\n")}\n`;

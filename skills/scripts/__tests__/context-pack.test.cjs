@@ -8,6 +8,7 @@ const { spawnSync } = require("node:child_process");
 const { createHash } = require("node:crypto");
 const { afterEach, beforeEach, describe, test } = require("node:test");
 const { buildContextPack, VNextContextError } = require("../context-pack.cjs");
+const { resolveProjectContext } = require("../config.cjs");
 const { beginDirectReview } = require("../direct-review.cjs");
 const {
   beginCorrection,
@@ -45,7 +46,7 @@ function runKernel(cwd, command, options, request) {
   );
 }
 
-function setupLargeReview(t, mode) {
+function setupReviewRepository(t, mode) {
   const cwd = fs.realpathSync(
     fs.mkdtempSync(path.join(os.tmpdir(), `do-large-${mode}-`)),
   );
@@ -65,7 +66,11 @@ function setupLargeReview(t, mode) {
   }
   const git = (...args) => gitAt(cwd, ...args);
   init(cwd);
-  const taskId = "large-review";
+  return { cwd, git, gitAt, init };
+}
+
+function setupLargeReview(t, mode) {
+  const { cwd, git, gitAt, init } = setupReviewRepository(t, mode);
   const ordinaryPath =
     mode === "direct" ? ":(exclude)ordinary.cjs" : "basic.cjs";
   const submodule = path.join(cwd, "z-submodule");
@@ -85,12 +90,30 @@ function setupLargeReview(t, mode) {
   git("add", ".");
   git("commit", "-m", "test: baseline");
 
+  const review = captureTestReview(cwd, mode, () => {
+    fs.writeFileSync(path.join(cwd, "generated.json"), `${largePrefix}after"}\n`);
+    fs.writeFileSync(path.join(cwd, ordinaryPath), "module.exports = 2;\n");
+    if (mode === "managed") {
+      fs.appendFileSync(path.join(cwd, ordinaryPath), "// café\n", "latin1");
+      submoduleCommit("updated gitlink");
+      git("config", "color.ui", "always");
+      git("config", "diff.submodule", "log");
+    }
+  });
+  return { ...review, git, ordinaryPath };
+}
+
+function captureTestReview(cwd, mode, change, projectContext) {
+  const taskId = "large-review";
   const options = { cwd, taskId };
   createTask({
     ...options,
     title: "Large generated patch",
     goal: "Review both changes.",
     mode,
+    projectContext: projectContext
+      ? resolveProjectContext({ project_context: projectContext }, cwd)
+      : undefined,
     workspace: captureWorkspaceBaseline(options),
   });
   const { directory } = readTask(options);
@@ -108,7 +131,7 @@ function setupLargeReview(t, mode) {
   if (mode === "managed") {
     fs.writeFileSync(
       path.join(directory, "plan.md"),
-      "# Plan\n\nReview the generated JSON and ordinary change.\n",
+      "# Plan\n\n## Project pattern evidence\n\nFollow the existing export format.\n",
     );
     consumeReview({ ...options, kind: "plan" });
     const plan = claim("plan_review");
@@ -130,16 +153,11 @@ function setupLargeReview(t, mode) {
     transition("scoped", "planned");
   }
   transition(mode === "managed" ? "planned" : "scoped", "executing");
-  fs.writeFileSync(path.join(cwd, "generated.json"), `${largePrefix}after"}\n`);
-  fs.writeFileSync(path.join(cwd, ordinaryPath), "module.exports = 2;\n");
+  change();
   transition("executing", "verifying");
 
   let scope;
   if (mode === "managed") {
-    fs.appendFileSync(path.join(cwd, ordinaryPath), "// café\n", "latin1");
-    submoduleCommit("updated gitlink");
-    git("config", "color.ui", "always");
-    git("config", "diff.submodule", "log");
     consumeReview({ ...options, kind: "code" });
     ({ scope } = captureReviewScope(options));
   } else {
@@ -156,7 +174,7 @@ function setupLargeReview(t, mode) {
       attempt_fence: attempt.fence,
     };
   };
-  return { options, reviews, scope, git, ordinaryPath, claimReview };
+  return { options, reviews, scope, claimReview };
 }
 
 function assertElidedPatch(brief, original) {
@@ -183,6 +201,118 @@ function assertElidedPatch(brief, original) {
   assert.equal(fs.statSync(displayPath).mode & 0o777, 0o600);
   return displayPath;
 }
+
+test("elides patches before copying only the largest required project document", (t) => {
+  const { cwd, git } = setupReviewRepository(t, "managed");
+  const database = path.join(cwd, "database.md");
+  const project = path.join(cwd, "project.md");
+  const guide = path.join(cwd, "guide.md");
+  const original = Buffer.from(`  # Design\n${"界\n".repeat(38_000)}\n`);
+  fs.writeFileSync(project, original);
+  fs.writeFileSync(database, `# Database\n${"d".repeat(44_000)}\n`);
+  fs.writeFileSync(guide, `# Guide\n${"g".repeat(9_000)}\n`);
+  fs.writeFileSync(path.join(cwd, "AGENTS.md"), "# Repository rules\n");
+  git("add", ".");
+  git("commit", "-m", "test: project context");
+
+  const files = Array.from(
+    { length: 200 },
+    (_, i) =>
+      `generated-export-of-the-current-catalog-for-region-${String(i).padStart(3, "0")}.txt`,
+  );
+  const { reviews, claimReview } = captureTestReview(
+    cwd,
+    "managed",
+    () => {
+      for (const file of files) {
+        fs.writeFileSync(path.join(cwd, file), "export row\n".repeat(150));
+      }
+    },
+    {
+      database_index: database,
+      project_document: project,
+      documents: [guide],
+      backend_verification: null,
+    },
+  );
+  const request = claimReview();
+  const brief = runKernel(cwd, "brief", [], request);
+  assert.equal(brief.status, 0, brief.stderr);
+  assert.ok(Buffer.byteLength(brief.stdout) <= reviewBudget);
+  assert.ok(brief.stdout.includes(files.map((file) => `- ${file}`).join("\n")));
+  assert.match(brief.stdout, /# Repository rules/);
+  assert.match(brief.stdout, /# Large generated patch/);
+  assert.match(brief.stdout, /Follow the existing export format/);
+  assert.equal(brief.stdout.match(/\[Patch elided:/g).length, files.length);
+  assert.match(brief.stdout, /# Database/);
+  assert.match(brief.stdout, /# Guide/);
+  assert.doesNotMatch(brief.stdout, /# Design/);
+  const digest = createHash("sha256").update(original).digest("hex");
+  const copy = path.join(reviews, `code-1-document-${digest}.txt`);
+  assert.ok(
+    brief.stdout.includes(
+      `Project document (${project}):\n[Document elided: ${original.length} bytes, SHA-256 ${digest}.]\n` +
+        `Current read-only context copy: ${copy}\n`,
+    ),
+  );
+  assert.deepEqual(fs.readFileSync(copy), original);
+  const inode = fs.statSync(copy).ino;
+  assert.equal(runKernel(cwd, "brief", [], request).stdout, brief.stdout);
+  assert.equal(fs.statSync(copy).ino, inode);
+
+  fs.appendFileSync(copy, "unexpected alteration\n");
+  const conflict = runKernel(cwd, "brief", [], request);
+  assert.equal(conflict.status, 1);
+  assert.equal(conflict.stdout, "");
+  assert.equal(JSON.parse(conflict.stderr).error, "CODE_REVIEW_DISPLAY_CONFLICT");
+});
+
+test("keeps instructions inline when the same file is a configured document", (t) => {
+  const { cwd, git } = setupReviewRepository(t, "managed");
+  const rules = path.join(cwd, "AGENTS.md");
+  const text = "# Rules\n" + "Project rule.\n".repeat(10_000);
+  fs.writeFileSync(rules, text);
+  git("add", ".");
+  git("commit", "-m", "test: shared instructions");
+  const { reviews, scope, claimReview } = captureTestReview(
+    cwd,
+    "managed",
+    () => fs.writeFileSync(path.join(cwd, "small.txt"), "small change\n"),
+    {
+      database_index: null,
+      project_document: rules,
+      documents: [],
+      backend_verification: null,
+    },
+  );
+  const request = claimReview();
+  const brief = runKernel(cwd, "brief", [], request);
+  assert.equal(brief.status, 0, brief.stderr);
+  assert.ok(Buffer.byteLength(brief.stdout) <= reviewBudget);
+  assert.ok(
+    brief.stdout.includes(`Repository instructions (${rules}):\n---\n${text}---`),
+  );
+  assert.ok(
+    brief.stdout.includes(`Project document (${rules}):\n[Document elided:`),
+  );
+  assert.ok(
+    brief.stdout.includes(fs.readFileSync(scope.patch_path, "utf8").trim()),
+  );
+  assert.doesNotMatch(brief.stdout, /Read-only review display/);
+
+  const before = fs.readdirSync(reviews);
+  fs.appendFileSync(rules, text);
+  const overflow = runKernel(cwd, "brief", [], request);
+  assert.equal(overflow.status, 1);
+  assert.equal(overflow.stdout, "");
+  const diagnostic = JSON.parse(overflow.stderr);
+  assert.equal(diagnostic.error, "CODE_REVIEW_BRIEF_TOO_LARGE");
+  assert.match(
+    diagnostic.message,
+    /omit optional test_evidence.*approval to split the work/,
+  );
+  assert.deepEqual(fs.readdirSync(reviews), before);
+});
 
 test("bounds a retried Managed CLI brief while retaining colored patch and submodule evidence", (t) => {
   const { options, reviews, scope, git, claimReview } = setupLargeReview(
