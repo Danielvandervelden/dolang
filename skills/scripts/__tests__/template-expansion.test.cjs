@@ -53,12 +53,21 @@ function assertTaskRootBinding(markdown, command, resultName, failureMessage) {
 }
 
 describe("canonical template expansion", () => {
-  test("both hosts render fenced cancellation for a code-review preflight failure", () => {
+  test("both hosts explain brief elision and render fenced preflight cancellation", () => {
     for (const platform of ["claude", "codex"]) {
       const task = expandTemplate(
         fs.readFileSync(path.join(ROOT, "skills/task.md"), "utf8"),
         platform,
       );
+      const preflight = task
+        .split("### Code-review brief preflight")[1]
+        .split("On `CODE_REVIEW_BRIEF_TOO_LARGE`")[0]
+        .replace(/\s+/g, " ");
+      assert.match(
+        preflight,
+        /first replaces large patch sections.*Only if .*configured project documents, largest first/,
+      );
+      assert.match(preflight, /named document copies with paged `Read`/);
       const block = bashBlockContaining(task, "<<'DO_BRIEF_CANCEL'");
       const result = spawnSync(
         "bash",

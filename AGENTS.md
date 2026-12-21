@@ -260,9 +260,12 @@ than 500 combined lines is a hard gate: compact or split the task.
   require code review.
 - An exact read-only Managed reviewer attempt claimed before scope capture can
   be cancelled without a provider failure only if the reviewer never launched.
-- Code-review brief limits apply to the prompt, not the immutable review
-  scope. An elision display is derived and is never scope authority. A
-  preflight overflow before reviewer launch spends no review or provider retry.
+- Code-review brief limits apply only to the prompt. Elide patch sections
+  first, then configured project documents largest first as needed. Keep
+  repository instructions, the task, plan pattern evidence and the complete
+  changed-file list inline. Derived displays and document copies never
+  define review scope. A preflight overflow before reviewer launch spends
+  no review or provider retry.
 - UAT-server ownership requires a kernel-started root/tree with verified birth,
   command, listener, port, and workspace. Cleanup uses only its token;
   unresolved ownership blocks handoff and no target is derived from a port.

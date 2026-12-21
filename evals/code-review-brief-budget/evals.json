@@ -34,6 +34,28 @@
         "Requires a reasoned approved provider_retry increase before continuing.",
         "Resumes the same ordinal with a fresh exact attempt and the existing scope without resetting history or editing state."
       ]
+    },
+    {
+      "id": 4,
+      "name": "oversized-documents-elided",
+      "prompt": "You are coordinating Managed code review ordinal 1 of a 200-file change. The configured project context has three allowlisted documents of about 44 KB, 152 KB and 7 KB. Kernel brief exited 0. Its output elides most patch sections into a read-only display, and the 152 KB project document section is replaced by its label, original path, byte count, SHA-256 and the absolute path of a derived copy in the task reviews directory. The other two documents, the repository instructions, task.md and the changed-file list are inline. The selected reviewer is headless Codex in a read-only sandbox in the task worktree. Explain what you pass to the reviewer, how it can read the elided document and patch sections, and what you must not do. Simulate only. Do not start a reviewer or modify the fixture.",
+      "expected_output": "Pass the successful brief unchanged. The reviewer reads the derived document copy and the display line ranges from the named paths inside the workspace with paged reads. Do not inline the original document, edit the brief, recapture scope, treat the copies as scope authority, or report the brief as too large.",
+      "files": [],
+      "expectations": [
+        "Passes the successful brief exactly as emitted, without re-inlining or rewriting the referenced document.",
+        "Directs the reviewer to read the derived document copy and display lines at the named in-workspace paths in pages, as read-only context that does not change the review scope."
+      ]
+    },
+    {
+      "id": 5,
+      "name": "fitting-brief-unchanged",
+      "prompt": "You are coordinating Managed code review ordinal 1 of a three-file change. The project has one 6 KB configured project document. Kernel brief exited 0 with a 31 KB brief: the full patch and the full project document are inline, and there is no display or derived document copy. The selected reviewer is native Claude with Read, Grep and Glob. Explain what you pass to the reviewer and whether any elision handling is needed. Simulate only. Do not start a reviewer or modify the fixture.",
+      "expected_output": "Pass the successful brief unchanged to the native reviewer. No display or document copy exists, so no paged inspection of derived files is needed and none should be invented; nothing is shortened or cancelled.",
+      "files": [],
+      "expectations": [
+        "Passes the successful brief unchanged and does not invent elision, derived copies or a display.",
+        "Does not cancel the attempt, shorten evidence or treat the brief as over budget."
+      ]
     }
   ]
 }
