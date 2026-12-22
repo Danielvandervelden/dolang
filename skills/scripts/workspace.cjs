@@ -1222,7 +1222,7 @@ function relocationPreview(root, request) {
             {
               id: moved,
               branch: registration.branch_ref,
-              hint: "If the task worktree is still at its old location, move it to the reported path first. Then run git worktree repair for that path and preview again.",
+              hint: "Make the task worktree present at the reported path first: move it there if it is still at its old location, otherwise restore it there. Then run git worktree repair for that path and preview again.",
             },
           );
       });
@@ -1371,7 +1371,7 @@ function relocationPreview(root, request) {
         recorded_authority: authority,
         expected_authority: expected,
         message:
-          "If the extra archive copy is untracked, move it out of its checkout. If it was committed, remove it in a separate commit. Then preview again.",
+          "Keep one archive for this task at expected_authority. If the task has no live state and nothing is there yet, move this copy there. Otherwise this copy is extra: move it out of its checkout if it is untracked, or remove it in a separate commit in that checkout. Then preview again.",
       });
   }
   // An older repair base can retain its ref and tree without a commit field.

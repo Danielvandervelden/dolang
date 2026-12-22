@@ -416,7 +416,7 @@ function usage() {
     "  Bare true, a wrong integration root or Git directory, stale previews, lock contention and ambiguous copies refuse apply.",
     "  Typed paths inside the moved integration root change, and the deterministic <root>-<task-id> path only for sibling-layout tasks.",
     "  External paths, commands, delivery and contract receipts stay unchanged while completed cleanup locators move.",
-    "  If an external path has changed, update it yourself.",
+    "  Relocation never rewrites external paths, and task state is never edited by hand, so keep external files and folders at their recorded paths.",
     "  An in-root file contract receipt keeps its old identity path, so mint a new receipt after relocation.",
     "  Each state file is replaced atomically. Live revisions advance once. After partial I/O failure preview again.",
     "",
