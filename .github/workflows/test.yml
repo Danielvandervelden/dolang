@@ -42,3 +42,27 @@ jobs:
           node-version: '24'
       - name: Install, test and check the build
         run: npm ci --ignore-scripts && npm test && npm run build:check
+
+  test-linux:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Scan for secrets
+        shell: bash
+        run: |
+          set -euo pipefail
+          tools=$(mktemp -d "$RUNNER_TEMP/gitleaks.XXXXXXXX")
+          archive="gitleaks_8.30.1_linux_x64.tar.gz"
+          checksum=551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb
+          curl -fsSL "https://github.com/gitleaks/gitleaks/releases/download/v8.30.1/$archive" -o "$tools/$archive"
+          printf '%s  %s\n' "$checksum" "$tools/$archive" | sha256sum -c -
+          tar -xzf "$tools/$archive" -C "$tools" gitleaks
+          export PATH="$tools:$PATH"
+          gitleaks dir . --config .gitleaks.toml --redact=100
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24'
+      - name: Install, test and check the build
+        run: npm ci --ignore-scripts && npm test && npm run build:check

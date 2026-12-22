@@ -12,7 +12,8 @@ vulnerabilities [privately](SECURITY.md).
 ## Set up a checkout
 
 Start a topic branch from the latest `main`. Use Git, npm and Node.js 18 or
-newer. CI uses Node.js 24 on macOS. Run these commands from the repository root.
+newer. CI uses Node.js 24 on macOS and Linux. Run these commands from the
+repository root.
 
 ```bash
 npm ci --ignore-scripts
