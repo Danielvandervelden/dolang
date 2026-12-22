@@ -1143,7 +1143,7 @@ function verifyRelocationRecord(record, context) {
       new VNextWorkspaceError(
         "VERIFICATION_SOURCE_DRIFT",
         "The relocated workspace cannot reproduce the frozen verification source",
-        { hint: "Restore the frozen verification source, then apply again." },
+        { hint: "Restore the frozen verification source, then preview again." },
       );
     // Neither check writes the task index or repository objects.
     if (
@@ -1219,7 +1219,11 @@ function relocationPreview(root, request) {
           throw new VNextWorkspaceError(
             "TASK_RELOCATION_REGISTRATION",
             "No task checkout is registered at the relocated sibling path",
-            { id: moved, branch: registration.branch_ref },
+            {
+              id: moved,
+              branch: registration.branch_ref,
+              hint: "If the task worktree is still at its old location, move it to the reported path first. Then run git worktree repair for that path and preview again.",
+            },
           );
       });
   }
@@ -1367,7 +1371,7 @@ function relocationPreview(root, request) {
         recorded_authority: authority,
         expected_authority: expected,
         message:
-          "Resolve the extra archive copy separately, for example by switching its checkout to a revision without the copy when safe. Then preview again.",
+          "If the extra archive copy is untracked, move it out of its checkout. If it was committed, remove it in a separate commit. Then preview again.",
       });
   }
   // An older repair base can retain its ref and tree without a commit field.
