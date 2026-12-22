@@ -131,7 +131,7 @@ function assertInstalledImage(home, sentinels, packageDirectory) {
   );
   assert.equal(manifest.schema, "do.install-manifest.v1");
   assert.equal(manifest.generation, "vnext");
-  assert.equal(manifest.package_version, "1.1.0");
+  assert.equal(manifest.package_version, "1.1.1");
 
   const expectedInstalled = Object.fromEntries(
     manifest.installed_files.map((entry) => [entry.path, entry.sha256]),
