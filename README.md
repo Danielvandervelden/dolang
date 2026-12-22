@@ -177,8 +177,13 @@ collisions. It establishes and verifies `/.do/worktrees/` in repository-local
 Git `info/exclude` without changing tracked ignore files or the index.
 
 Existing sibling tasks stay at their recorded locations through resume, cleanup
-and restoration. There is no automatic relocation. Always use the returned
-`task_root` instead of constructing a path yourself.
+and restoration. Always use the returned `task_root` instead of constructing a
+path yourself.
+
+After moving a checkout or your home folder, run `relocate-task-paths` from the
+integration root. Preview the changes first, then apply them with both digests
+from the preview. The command never repairs Git and leaves external paths
+unchanged.
 
 Creation does not install dependencies or run package hooks. Set up the returned
 worktree using the project's own instructions. For an npm project with a lockfile
