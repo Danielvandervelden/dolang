@@ -513,6 +513,50 @@ describe("distinct feature epochs", () => {
     });
   }
 
+  test("refuses a feature commit missing the approved removal of an undelivered round's file", () => {
+    const task = { cwd: root, taskId };
+    const transition = (expectedStatus, nextStatus) =>
+      transitionTask({ ...task, expectedStatus, nextStatus });
+    git(root, "add", "prior.txt");
+    git(root, "commit", "-m", "test: commit prior work without delivery");
+    startManagedFeature({ ...task, request: request() });
+    fs.writeFileSync(
+      path.join(directory, "plan.md"),
+      "# Plan\n\nMove diagnostics.\n",
+    );
+    approve("plan");
+    transition("scoped", "planned");
+    transition("planned", "executing");
+    fs.unlinkSync(path.join(root, "prior.txt"));
+    fs.writeFileSync(path.join(root, "diagnostics.txt"), "diagnostics\n");
+    transition("executing", "verifying");
+    approve("code");
+    transition("verifying", "ready");
+    recordUat({ ...task, outcome: "passed", evidence: "Diagnostics verified." });
+    authorizeHandoff({ ...task, authorized: true, summary: "Feature ready." });
+
+    git(root, "add", "diagnostics.txt");
+    git(root, "commit", "-m", "test: omit the removal");
+    assert.throws(
+      () =>
+        deliverTask({
+          ...task,
+          authorized: true,
+          applicableActions: ["commit"],
+          target: {
+            branch: "feat/feature-budget",
+            commit: git(root, "rev-parse", "HEAD"),
+          },
+        }),
+      (error) => {
+        assert.equal(error.code, "DELIVERY_TASK_CONTENT_UNPROVEN");
+        assert.equal(error.details.mismatches[0].file, "prior.txt");
+        return true;
+      },
+    );
+    assert.equal(state().delivery.receipt, null);
+  });
+
   test("refuses stale scope, corrections, retained blockers, pending review and active writers without replacing artifacts", () => {
     const input = request();
     const before = fs.readFileSync(path.join(directory, "state.json"), "utf8");

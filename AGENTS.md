@@ -313,6 +313,11 @@ than 500 combined lines is a hard gate: compact or split the task.
   An explicitly selected remote destination may differ from that local branch;
   push and PR evidence must match the selected destination and bound HEAD.
   Omitting the destination retains same-name branch verification.
+  Managed delivery proves the latest approved content or absence of paths
+  changed in any approved round, including undelivered rounds closed by
+  `start-feature`. After a base refresh, whole-tree proof still applies.
+  An empty current delta requires a verified nonempty earlier approved delta
+  since the latest refresh and a HEAD distinct from the active base commit.
 
 ## Runtime code
 
