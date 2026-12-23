@@ -235,7 +235,7 @@ describe("package and explicit installation boundary", () => {
       fs.readFileSync(path.join(ROOT, "package-lock.json"), "utf8"),
     );
     assert.equal(manifest.name, "do-lang");
-    assert.equal(manifest.version, "1.1.1");
+    assert.equal(manifest.version, "1.2.0");
     assert.equal(lock.name, manifest.name);
     assert.equal(lock.packages[""].name, manifest.name);
     assert.equal(lock.version, manifest.version);
