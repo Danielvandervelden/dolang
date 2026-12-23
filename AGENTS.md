@@ -169,6 +169,11 @@ than 500 combined lines is a hard gate: compact or split the task.
   snapshotted for Direct and Managed tasks; later config changes do not alter
   an active epoch. Concrete delivered-task feedback opens a new auditable epoch
   with the original four logical limits from the task snapshot.
+  A localized fix consumes repair 1. For a change of approach, the coordinator
+  may specify `kind: "replan"` at delivered Managed reopen only. This consumes
+  replan 1 and requires fresh plan review and explicit approval before execution.
+  The first execution claim preserves the visible source tree for code review 1
+  across retries, including uncommitted local delivery and full reverts.
   An explicitly authorized distinct feature from ready or handed-off Managed
   work may open a scoped epoch with fresh logical budgets, preserving prior
   nondelivered scope and evidence. Corrections retain current budgets; blockers

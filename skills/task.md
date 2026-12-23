@@ -1034,8 +1034,49 @@ Generic `ready -> executing` is invalid for Managed tasks. Use
 Managed correction opens the next revision epoch: the kernel archives the completed
 epoch's counters, overrides, review identities, verification, and receipt,
 then restores the four logical plan/replan/code/repair limits from the original
-task snapshot. The kernel atomically consumes repair 1 and requires epoch-local
-code review 1.
+task snapshot. The coordinator chooses the route when reopening delivered work.
+
+- For a localized fix within the approved approach, omit `kind`. Resume the
+  already consumed repair 1 and require epoch-local code review 1.
+- For a change to the approach or design, use this request in place of the
+  default JSON below. Only delivered Managed work accepts this choice.
+
+```json
+{"source":"pull_request","kind":"replan","feedback":"Keep the original file and store changes separately."}
+```
+
+Use the actual source (`user` or `pull_request`) and concrete feedback. Record
+material decisions in `task.md`. Rebind to the returned `task_root` and resume.
+
+```bash
+DO_REOPEN_RESULT="$(
+  do_task reopen-managed --id "$DO_TASK_ID" --request-json - <<'DO_REOPEN'
+{"source":"<user|pull_request>","feedback":"<verified reopen reason>"}
+DO_REOPEN
+)"
+DO_TASK_ROOT="$(
+  printf '%s' "$DO_REOPEN_RESULT" | node -e '
+    const result = JSON.parse(require("fs").readFileSync(0, "utf8"));
+    if (typeof result.task_root !== "string" || !result.task_root) process.exit(1);
+    process.stdout.write(result.task_root);
+  '
+)" || { printf '%s\n' 'reopen-managed did not return a task_root' >&2; exit 1; }
+do_task() { node "$DO_KERNEL" "$@" --cwd "$DO_TASK_ROOT"; }
+printf '%s\n' "$DO_REOPEN_RESULT"
+do_task resume --id "$DO_TASK_ID"
+```
+
+`kind: "replan"` consumes replan 1 immediately. Follow `resume_consumed_replan`
+without another `begin-correction`. The fenced replan writer replaces the
+superseded plan in place. If interrupted, resolve any active attempt first
+and resume the same ordinal even if the plan is missing or incomplete.
+Complete the exact successful attempt, then run `finish-correction --kind replan`.
+Never infer completion from the file. Review the revised plan, resolve blockers
+through the ordinary cycle, then follow `finalize_planning` and stop at
+`await_approval` for explicit user approval. Claim execution before source edits
+so code review 1 covers the whole revision. Continue through verification, UAT,
+handoff and separately authorized delivery.
+
 Handed-off and ready corrections remain in their current epoch and current
 limits; advisory findings and other statuses cannot manufacture a reset.
 Provider failures stay on the reserved ordinal under the separate
@@ -1110,21 +1151,11 @@ review, approval, execution, code review, verification, UAT, handoff and separat
 authorized delivery boundaries. Prior approval and verification cannot satisfy
 the new feature's gates.
 
+### UAT and delivery
+
+Record the user's UAT decision only after verification reaches `ready`.
+
 ```bash
-DO_REOPEN_RESULT="$(
-  do_task reopen-managed --id "$DO_TASK_ID" --request-json - <<'DO_REOPEN'
-{"source":"<user|pull_request>","feedback":"<verified reopen reason>"}
-DO_REOPEN
-)"
-DO_TASK_ROOT="$(
-  printf '%s' "$DO_REOPEN_RESULT" | node -e '
-    const result = JSON.parse(require("fs").readFileSync(0, "utf8"));
-    if (typeof result.task_root !== "string" || !result.task_root) process.exit(1);
-    process.stdout.write(result.task_root);
-  '
-)" || { printf '%s\n' 'reopen-managed did not return a task_root' >&2; exit 1; }
-do_task() { node "$DO_KERNEL" "$@" --cwd "$DO_TASK_ROOT"; }
-printf '%s\n' "$DO_REOPEN_RESULT"
 do_task record-uat --id "$DO_TASK_ID" --request-json - <<'DO_UAT'
 {"outcome":"<passed|not_applicable|failed>","evidence":"<user-reported evidence>"}
 DO_UAT

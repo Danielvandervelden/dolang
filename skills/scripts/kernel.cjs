@@ -349,9 +349,13 @@ function usage() {
     "  Refuses repairs/missing attestation, stale binding, active roles/evidence, pending review/correction, retained blockers, failed UAT or outstanding cleanup.",
     "  No delivery authority is inherited. Pending scope installation blocks roles/transitions; retry the exact persisted request shown by resume to finish the same epoch. Intervening document edits refuse replacement.",
     "reopen-managed correction fields:",
-    "  source (user|pull_request) and feedback (one concise verified reason).",
-    "  Delivered Managed work accepts only these concrete sources, archives its immutable delivery epoch,",
-    "  opens the next epoch with fresh snapshotted logical plan/replan/code/repair limits, and consumes repair 1.",
+    "  source (user|pull_request), feedback (one concise verified reason, up to 500 characters), optional kind (replan only).",
+    "  Delivered Managed work archives its immutable delivery epoch and opens the next epoch with fresh snapshotted logical limits.",
+    "  For a localized fix within the approved approach, omit kind to consume repair 1 and require code review 1.",
+    '  For a delivered design or approach change use {"source":"user","kind":"replan","feedback":"Change the storage design"}.',
+    "  This consumes replan 1. Resume at the returned task_root, replace plan.md through the fenced replan writer,",
+    "  complete the attempt and finish-correction --kind replan. Require fresh plan review and explicit user approval",
+    "  before execution, code review, verification, UAT, handoff and separately authorized delivery.",
     "  Handed-off or ready work remains in its current epoch and its existing logical limits stay authoritative.",
     "  Provider failures remain same-ordinal provider_retry accounting; prior reviews and receipts stay historical.",
     "  A cleaned delivered task is restored only from its exact manifest-bound archive, branch, path, and cleanup commit before epoch reopening.",
@@ -1351,12 +1355,15 @@ function run(argv = process.argv.slice(2)) {
     if (!request || typeof request !== "object" || Array.isArray(request)) {
       throw new Error("--request-json must contain a JSON object");
     }
-    const allowed = new Set(["source", "feedback"]);
+    const allowed = new Set(["source", "feedback", "kind"]);
     const unsupported = Object.keys(request).filter((key) => !allowed.has(key));
     if (unsupported.length > 0) {
       throw new Error(
         `--request-json contains unsupported fields: ${unsupported.join(", ")}`,
       );
+    }
+    if (request.kind !== undefined && request.kind !== "replan") {
+      throw new Error("reopen-managed kind must be replan or omitted");
     }
     const restored = reopenArchivedTaskWorktree({
       cwd,
@@ -1366,8 +1373,7 @@ function run(argv = process.argv.slice(2)) {
         return reopenManagedForCorrection({
           cwd: taskRoot,
           taskId: options.id,
-          source: request.source,
-          feedback: request.feedback,
+          ...request,
         });
       },
     });
@@ -1383,8 +1389,7 @@ function run(argv = process.argv.slice(2)) {
       ...reopenManagedForCorrection({
         cwd: restored.task_root,
         taskId: options.id,
-        source: request.source,
-        feedback: request.feedback,
+        ...request,
       }),
       task_root: restored.task_root,
       restored: false,

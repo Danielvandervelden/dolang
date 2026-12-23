@@ -1336,6 +1336,29 @@ describe("vNext UAT and handoff", () => {
     });
   });
 
+  test("refuses delivered replanning before delivery without resetting spent budgets", () => {
+    const options = { cwd: root, taskId: "undelivered-replan" };
+    makeManagedReady(root, options.taskId, { exhausted: true });
+    function refuseReplan() {
+      const before = readTask(options).state;
+      assert.throws(
+        () =>
+          reopenManagedForCorrection({
+            ...options,
+            source: "user",
+            feedback: "Revise the approved design.",
+            kind: "replan",
+          }),
+        { code: "MANAGED_REOPEN_NOT_AVAILABLE" },
+      );
+      assert.deepEqual(readTask(options).state, before);
+    }
+    refuseReplan();
+    recordUat({ ...options, outcome: "passed", evidence: "Accepted." });
+    authorizeHandoff({ ...options, authorized: true, summary: "Ready." });
+    refuseReplan();
+  });
+
   test("refuses a non-delivered fresh-epoch reset without mutating state", () => {
     makeManagedReady(root, "invalid-epoch-reset");
     const statePath = path.join(

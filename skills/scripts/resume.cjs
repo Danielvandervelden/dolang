@@ -9,6 +9,7 @@ const {
 } = require("./project-state.cjs");
 const { isResultSummaryComplete } = require("./result-state.cjs");
 const {
+  isDeliveredReplan,
   needsBaseRefreshReview,
   revisionArtifactIdentity,
 } = require("./task-state.cjs");
@@ -120,6 +121,29 @@ function requireCanonicalPlan(filePath) {
   });
 }
 
+function readTaskPlan(task) {
+  const filePath = path.join(task.directory, "plan.md");
+  if (!isDeliveredReplan(task.state)) return requireCanonicalPlan(filePath);
+  try {
+    const plan = requireCanonicalPlan(filePath);
+    if (/^Current plan pending\.$/m.test(plan)) {
+      throw artifactError(
+        "INVALID_TASK_ARTIFACT",
+        filePath,
+        "plan is still pending",
+      );
+    }
+    return plan;
+  } catch (error) {
+    if (
+      task.state.reviews.correction?.kind === "replan" &&
+      ["MISSING_TASK_ARTIFACT", "INVALID_TASK_ARTIFACT"].includes(error.code)
+    )
+      return null;
+    throw error;
+  }
+}
+
 function hasReview(directory, filename) {
   const reviewPath = path.join(directory, "reviews", filename);
   try {
@@ -171,9 +195,7 @@ function inspectTaskArtifacts(task) {
       ],
     },
   );
-  const planDocument = requireCanonicalPlan(
-    path.join(task.directory, "plan.md"),
-  );
+  const planDocument = readTaskPlan(task);
   const resultDocument = requireCanonicalMarkdown(
     path.join(task.directory, "result.md"),
     {
@@ -204,7 +226,8 @@ function inspectTaskArtifacts(task) {
 
   const evidence = {
     task_contract_ready: !/^- Pending\.$/m.test(taskDocument),
-    plan_ready: !/^Current plan pending\.$/m.test(planDocument),
+    plan_ready:
+      planDocument !== null && !/^Current plan pending\.$/m.test(planDocument),
     result_ready: isResultSummaryComplete(resultDocument),
     plan_reviews: Array.from(
       { length: task.state.reviews.plan_review.used },
@@ -388,7 +411,7 @@ function deriveTaskResume(options) {
       directive = { boundary: "scoping", action: "complete_contract" };
     } else if (state.mode === "direct") {
       directive = { boundary: "execution", action: "execute_direct" };
-    } else if (!evidence.plan_ready) {
+    } else if (!evidence.plan_ready && !isDeliveredReplan(state)) {
       directive = { boundary: "planning", action: "invoke_planner" };
     } else if (state.reviews.correction?.kind === "replan") {
       directive = {
@@ -817,5 +840,6 @@ module.exports = {
   deriveProjectResume,
   deriveTaskResume,
   discover,
+  readTaskPlan,
   requireCanonicalPlan,
 };
