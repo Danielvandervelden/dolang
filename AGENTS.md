@@ -259,6 +259,11 @@ than 500 combined lines is a hard gate: compact or split the task.
   timestamps; generated frontend types prove presence, not absence.
 - Provider credentials never belong in do-lang config or task artifacts. Use
   each provider's own authenticated runtime.
+- Only Codex writes use event-based idle detection. Count 15 minutes of
+  observed silence with reliable events and no open tool. Sleep resets
+  silence and the provider deadline stays independent. Keep activity
+  diagnostics free of payloads. An idle stop retains the exact timed-out
+  writer until confirmed stopped.
 - Routing persists `contract_action` (`none`, `consume`, or `change`) and the
   configured source ID. Contract changes are Managed; clear localized
   unchanged-contract consumers may be contract-aware Direct only after a

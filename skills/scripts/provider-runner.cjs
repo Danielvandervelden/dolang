@@ -4,7 +4,7 @@
 const fs = require("fs");
 const os = require("os");
 const path = require("path");
-const { spawnSync } = require("node:child_process");
+const { spawn, spawnSync } = require("node:child_process");
 const {
   reviewOutputSchema,
   extractReviewTransport,
@@ -17,6 +17,7 @@ const {
 } = require("./config.cjs");
 
 const STDERR_LIMIT = 2000;
+const WRITER_IDLE_MS = 15 * 60_000;
 
 class ProviderRunnerError extends Error {
   constructor(code, message, details = {}, outcome = null) {
@@ -34,8 +35,8 @@ function usage() {
     "",
     "Usage:",
     "  provider-runner.cjs --help",
-    "  provider-runner.cjs run --request-json json|-",
-    "  provider-runner.cjs run --provider claude|codex --workspace path --access read|write --deadline-ms milliseconds --prompt-file path|- [--model name] [--effort level]",
+    "  provider-runner.cjs run --request-json json|- [--activity stderr]",
+    "  provider-runner.cjs run --provider claude|codex --workspace path --access read|write --deadline-ms milliseconds --prompt-file path|- [--model name] [--effort level] [--activity stderr]",
     "",
     "Request JSON fields:",
     "  provider   claude|codex",
@@ -51,8 +52,9 @@ function usage() {
     "Provider outcomes:",
     "  completed, timed_out, launch_failed, or failed",
     "  completed uses Claude stdout or the Codex runner-owned final-message file.",
-    "  Codex stdout is discarded and temporary files are removed after the run.",
+    "  Codex transcripts are discarded and temporary files are removed after the run.",
     "  timed_out/PROVIDER_TIMEOUT: provider deadline exceeded.",
+    "  timed_out/PROVIDER_IDLE: 15 minutes of observed Codex writer silence with no tool open.",
     "  timed_out/PROVIDER_TERMINATED: Codex launcher ended by signal. The writer may still be running.",
     "  launch_failed/PROVIDER_LAUNCH_FAILED: provider process did not start.",
     "  failed/PROVIDER_OUTPUT_TOO_LARGE: captured output exceeded the buffer limit (ENOBUFS).",
@@ -60,6 +62,13 @@ function usage() {
     `  Process failures include up to the last ${STDERR_LIMIT} characters of stderr.`,
     "  failed/PROVIDER_OUTPUT_FAILED: missing or empty Codex final message.",
     "  failed/INVALID_REVIEW_OUTPUT: invalid review response.",
+    "",
+    "Codex writes only: --activity stderr prints a launch line and minute updates",
+    "with safe activity labels, elapsed and quiet times, tool count and idle state.",
+    "These lines precede any final stderr error JSON. Result stdout is unchanged.",
+    "Missing or unreliable events leave only the deadline. Sleep resets silence.",
+    "All timed_out writers retain ownership. Block with the exact attempt ID and",
+    "fence. Recover only after retry approval and confirmation the writer stopped.",
     "",
     "A new non-persistent provider process receives the prompt on stdin.",
     "Provider authentication remains owned by the provider CLI.",
@@ -304,7 +313,7 @@ function providerCommand(request, options = {}) {
   }
   const args = ["exec", "--ephemeral", "-C", request.workspace];
   if (request.access === "read") args.push("--sandbox", "read-only");
-  else args.push("--approve-for-me");
+  else args.push("--approve-for-me", "--json");
   if (request.model) args.push("--model", request.model);
   if (request.effort) {
     args.push(
@@ -343,16 +352,245 @@ function readStderrTail(stderrPath) {
   }
 }
 
-function runProvider(rawRequest, dependencies = {}) {
-  const request = validateRequest(rawRequest);
-  const spawn = dependencies.spawn || spawnSync;
-  let temporaryDirectory = null;
+const TOOL_ITEMS = new Set([
+  "command_execution",
+  "file_change",
+  "mcp_tool_call",
+  "collab_tool_call",
+  "web_search",
+]);
+
+// Only allowlisted labels can leave the event reader. An uncertain lifecycle
+// makes the deadline the sole stop condition for the rest of this run.
+function observeEvent(event, tools) {
+  const { type, item } = event;
+  if (
+    [
+      "thread.started",
+      "turn.started",
+      "turn.completed",
+      "turn.failed",
+      "error",
+    ].includes(type)
+  )
+    return type;
+  if (!["item.started", "item.updated", "item.completed"].includes(type))
+    return null;
+  const { id, type: kind, status } = item;
+  if (typeof id !== "string" || !id || id.length > 256) return null;
+  const active = tools?.get(id);
+  if (active && active !== kind) return null;
+  const isTool = TOOL_ITEMS.has(kind);
+  if (
+    !isTool &&
+    !["agent_message", "reasoning", "todo_list", "error"].includes(kind)
+  )
+    return null;
+  if (tools && isTool) {
+    if (type === "item.completed") {
+      // File changes can also arrive as a single completed item.
+      if (!active && kind !== "file_change") return null;
+      if (
+        status !== undefined &&
+        !["completed", "failed", "declined"].includes(status)
+      )
+        return null;
+      tools.delete(id);
+    } else {
+      if (status !== undefined && status !== "in_progress") return null;
+      if (type === "item.started") {
+        if (active || tools.size >= 256) return null;
+        tools.set(id, kind);
+      } else if (!active) return null;
+    }
+  }
+  return `${kind}.${type.slice(5)}`;
+}
+
+function writerEvents() {
+  let tools = new Map();
+  const line = Buffer.allocUnsafe(1024 * 1024);
+  const decoder = new TextDecoder("utf-8", { fatal: true });
+  let length = 0;
+  let skipping = false;
+  let last = "launch";
+
+  function disable() {
+    // Keep reading labels, but never trust tool lifecycles again.
+    tools = null;
+  }
+
+  function consume(chunk) {
+    let start = 0;
+    while (start < chunk.length) {
+      const newline = chunk.indexOf(10, start);
+      const end = newline < 0 ? chunk.length : newline;
+      if (skipping || length + end - start > line.length) {
+        disable();
+        last = "unknown";
+        length = 0;
+        skipping = newline < 0;
+        if (skipping) return;
+        start = end + 1;
+        continue;
+      }
+      length += chunk.copy(line, length, start, end);
+      if (newline < 0) return;
+      let label;
+      try {
+        const event = JSON.parse(decoder.decode(line.subarray(0, length)));
+        label = observeEvent(event, tools);
+      } catch {
+        label = null;
+      }
+      if (!label) disable();
+      last = label ?? "unknown";
+      length = 0;
+      start = end + 1;
+    }
+  }
+
+  return {
+    consume,
+    disable,
+    get last() {
+      return last;
+    },
+    get count() {
+      return tools?.size ?? "unknown";
+    },
+    get state() {
+      if (!tools) return "deadline-only";
+      if (length) return "partial";
+      if (last === "launch") return "unavailable";
+      return tools.size ? "tool-open" : "armed";
+    },
+  };
+}
+
+function runWriter(request, invocation, stderrFd, dependencies) {
+  const {
+    spawn: launch = spawn,
+    idleMs = WRITER_IDLE_MS,
+    tickMs = 1000,
+    heartbeatMs = 60_000,
+    wallNow = Date.now,
+    activity,
+  } = dependencies;
+  const events = writerEvents();
+  const started = performance.now();
+  const due = started + request.deadline_ms;
+  let child;
   try {
-    if (request.provider === "codex") {
-      temporaryDirectory = fs.mkdtempSync(
-        path.join(os.tmpdir(), "do-vnext-provider-"),
+    child = launch(invocation.command, invocation.args, {
+      cwd: request.workspace,
+      stdio: ["pipe", "pipe", stderrFd],
+    });
+  } catch (error) {
+    return Promise.resolve({ error });
+  }
+
+  return new Promise((resolve) => {
+    let stopped;
+    let settled = false;
+    let processError;
+    let previous = started;
+    let wall = wallNow();
+    let quietSince = started;
+    let reported = started;
+    let recheck;
+    const deadline = setTimeout(
+      () => stop("timeout"),
+      Math.ceil(due - performance.now()),
+    );
+    const timer = setInterval(check, tickMs);
+
+    function finish(status, signal) {
+      if (settled) return;
+      settled = true;
+      clearTimeout(deadline);
+      clearInterval(timer);
+      clearImmediate(recheck);
+      // Descendants may inherit stdout indefinitely. Only wait for the launcher.
+      child.stdin?.destroy();
+      child.stdout?.destroy();
+      child.unref();
+      resolve({ pid: child.pid, status, signal, error: processError, stopped });
+    }
+
+    function stop(reason, quietMs) {
+      if (settled || stopped) return;
+      stopped = { reason, quietMs, last: events.last };
+      try {
+        if (!child.kill("SIGKILL")) finish();
+      } catch {
+        // A failed signal still leaves the writer's termination unconfirmed.
+        finish();
+      }
+    }
+
+    function report(now) {
+      reported = now;
+      activity?.(
+        `Codex writer elapsed=${Math.floor(now - started)}ms quiet=${Math.floor(now - quietSince)}ms last=${events.last} tools=${events.count} idle=${events.state}\n`,
       );
     }
+
+    function check(confirm = false) {
+      if (settled || stopped) return;
+      const now = performance.now();
+      if (now >= due) return stop("timeout");
+      const currentWall = wallNow();
+      const gap = now - previous;
+      // Monotonic clocks can pause or advance through suspension, depending
+      // on the OS. Count only uninterrupted samples from an awake event loop.
+      if (gap > tickMs + 250 || Math.abs(currentWall - wall - gap) > 250)
+        quietSince = now;
+      previous = now;
+      wall = currentWall;
+      if (now - reported >= heartbeatMs) report(now);
+      const quietMs = Math.floor(now - quietSince);
+      if (events.state !== "armed" || quietMs < idleMs) return;
+      // Let pending stdout and exit events run before committing to an idle stop.
+      if (!confirm) recheck = setImmediate(check, true);
+      else stop("idle", quietMs);
+    }
+
+    child.once("spawn", () => report(performance.now()));
+    child.on("error", (error) => {
+      processError = error;
+      if (!child.pid || stopped) finish();
+    });
+    child.once("exit", finish);
+    child.stdout?.on("data", (chunk) => {
+      quietSince = performance.now();
+      events.consume(chunk);
+    });
+    child.stdout?.on("error", events.disable);
+    child.stdout?.on("end", events.disable);
+    child.stdout?.on("close", events.disable);
+    child.stdin?.on("error", (error) => {
+      // A broken prompt pipe does not establish that the launcher exited.
+      processError = error;
+    });
+    child.stdin?.end(request.prompt);
+  });
+}
+
+function runProvider(rawRequest, dependencies = {}) {
+  const request = validateRequest(rawRequest);
+  const temporaryDirectory =
+    request.provider === "codex"
+      ? fs.mkdtempSync(path.join(os.tmpdir(), "do-vnext-provider-"))
+      : null;
+  let stderrFd;
+  let pending;
+  function cleanup() {
+    if (stderrFd !== undefined) fs.closeSync(stderrFd);
+    if (temporaryDirectory)
+      fs.rmSync(temporaryDirectory, { recursive: true, force: true });
+  }
+  try {
     const lastMessagePath = temporaryDirectory
       ? path.join(temporaryDirectory, "last-message.txt")
       : null;
@@ -372,138 +610,155 @@ function runProvider(rawRequest, dependencies = {}) {
     const stderrPath = temporaryDirectory
       ? path.join(temporaryDirectory, "stderr.txt")
       : null;
-    const options = {
+    if (stderrPath) stderrFd = fs.openSync(stderrPath, "wx", 0o600);
+    const finish = (result) =>
+      providerResult(request, result, lastMessagePath, stderrPath);
+    // Format correction and all other read-only calls stay synchronous.
+    if (request.provider === "codex" && request.access === "write") {
+      pending = runWriter(request, invocation, stderrFd, dependencies);
+      return pending.then(finish).finally(cleanup);
+    }
+    const launch = dependencies.spawn || spawnSync;
+    const result = launch(invocation.command, invocation.args, {
       cwd: request.workspace,
       input: request.prompt,
       encoding: "utf8",
       timeout: request.deadline_ms,
       killSignal: "SIGKILL",
-    };
-    const stderrFd = stderrPath ? fs.openSync(stderrPath, "wx", 0o600) : null;
-    let result;
-    try {
-      if (stderrFd !== null) options.stdio = ["pipe", "ignore", stderrFd];
-      else options.maxBuffer = 16 * 1024 * 1024;
-      result = spawn(invocation.command, invocation.args, options);
-    } finally {
-      if (stderrFd !== null) fs.closeSync(stderrFd);
-    }
-    const processDetails = {
-      provider: request.provider,
-      signal: result.signal ?? null,
-      status: result.status ?? null,
-    };
-    if (result.error?.code === "ETIMEDOUT") {
-      throw new ProviderRunnerError(
-        "PROVIDER_TIMEOUT",
-        `${request.provider} exceeded its ${request.deadline_ms}ms deadline`,
-        {
-          ...processDetails,
-          access: request.access,
-          deadline_ms: request.deadline_ms,
-        },
-        "timed_out",
-      );
-    }
-    if (request.provider === "codex" && result.signal) {
-      // The launcher can die while its child still holds the workspace.
-      throw new ProviderRunnerError(
-        "PROVIDER_TERMINATED",
-        `Codex launcher terminated by ${result.signal}. The writer may still be running.`,
-        { ...processDetails, stderr: readStderrTail(stderrPath) },
-        "timed_out",
-      );
-    }
-    if (result.error?.code === "ENOBUFS") {
-      throw new ProviderRunnerError(
-        "PROVIDER_OUTPUT_TOO_LARGE",
-        `${request.provider} exceeded the captured output buffer limit`,
-        processDetails,
-        "failed",
-      );
-    }
-    const started =
-      result.pid > 0 || Number.isInteger(result.status) || result.signal;
-    if (result.error && !started) {
-      throw new ProviderRunnerError(
-        "PROVIDER_LAUNCH_FAILED",
-        result.error.message,
-        processDetails,
-        "launch_failed",
-      );
-    }
-    if (result.error || result.status !== 0 || result.signal) {
-      throw new ProviderRunnerError(
-        "PROVIDER_FAILED",
-        result.error?.message ||
-          (result.signal
-            ? `${request.provider} terminated by ${result.signal}`
-            : `${request.provider} exited with status ${result.status}`),
-        {
-          ...processDetails,
-          stderr: stderrPath
-            ? readStderrTail(stderrPath)
-            : String(result.stderr || "").slice(-STDERR_LIMIT),
-        },
-        "failed",
-      );
-    }
-    let response;
-    if (lastMessagePath) {
-      try {
-        response = fs.readFileSync(lastMessagePath, "utf8");
-      } catch (error) {
-        throw new ProviderRunnerError(
-          "PROVIDER_OUTPUT_FAILED",
-          `Codex did not write its final message: ${error.message}`,
-          { provider: request.provider },
-          "failed",
-        );
-      }
-      if (response.trim().length === 0) {
-        throw new ProviderRunnerError(
-          "PROVIDER_OUTPUT_FAILED",
-          "Codex wrote an empty final message",
-          { provider: request.provider },
-          "failed",
-        );
-      }
-    } else response = String(result.stdout || "");
-    const rawResponse = response;
-    if (request.review_kind) {
-      try {
-        response = extractReviewTransport(rawResponse, request.provider);
-        parseReviewProviderResponse(request.review_kind, response);
-      } catch (error) {
-        throw new ProviderRunnerError(
-          "INVALID_REVIEW_OUTPUT",
-          error.message,
-          {
-            provider: request.provider,
-            raw_response: rawResponse,
-            transport: request.provider,
-          },
-          "failed",
-        );
-      }
-    } else response = response.trim();
-    return {
-      outcome: "completed",
-      provider: request.provider,
-      model: request.model || null,
-      effort: request.effort || null,
-      access: request.access,
-      deadline_ms: request.deadline_ms,
-      response,
-      ...(request.review_kind
-        ? { raw_response: rawResponse, transport: request.provider }
-        : {}),
-    };
+      ...(stderrPath
+        ? { stdio: ["pipe", "ignore", stderrFd] }
+        : { maxBuffer: 16 * 1024 * 1024 }),
+    });
+    return finish(result);
   } finally {
-    if (temporaryDirectory) {
-      fs.rmSync(temporaryDirectory, { recursive: true, force: true });
-    }
+    if (!pending) cleanup();
   }
+}
+
+function providerResult(request, result, lastMessagePath, stderrPath) {
+  const processDetails = {
+    provider: request.provider,
+    signal: result.signal ?? null,
+    status: result.status ?? null,
+  };
+  if (result.stopped?.reason === "idle") {
+    const { quietMs, last } = result.stopped;
+    throw new ProviderRunnerError(
+      "PROVIDER_IDLE",
+      `Codex was silent for ${quietMs}ms after ${last}. The writer may still be running.`,
+      { ...processDetails, quiet_ms: quietMs, last_activity: last },
+      "timed_out",
+    );
+  }
+  if (
+    result.stopped?.reason === "timeout" ||
+    result.error?.code === "ETIMEDOUT"
+  ) {
+    throw new ProviderRunnerError(
+      "PROVIDER_TIMEOUT",
+      `${request.provider} exceeded its ${request.deadline_ms}ms deadline`,
+      {
+        ...processDetails,
+        access: request.access,
+        deadline_ms: request.deadline_ms,
+      },
+      "timed_out",
+    );
+  }
+  if (request.provider === "codex" && result.signal) {
+    // The launcher can die while its child still holds the workspace.
+    throw new ProviderRunnerError(
+      "PROVIDER_TERMINATED",
+      `Codex launcher terminated by ${result.signal}. The writer may still be running.`,
+      { ...processDetails, stderr: readStderrTail(stderrPath) },
+      "timed_out",
+    );
+  }
+  if (result.error?.code === "ENOBUFS") {
+    throw new ProviderRunnerError(
+      "PROVIDER_OUTPUT_TOO_LARGE",
+      `${request.provider} exceeded the captured output buffer limit`,
+      processDetails,
+      "failed",
+    );
+  }
+  const started =
+    result.pid > 0 || Number.isInteger(result.status) || result.signal;
+  if (result.error && !started) {
+    throw new ProviderRunnerError(
+      "PROVIDER_LAUNCH_FAILED",
+      result.error.message,
+      processDetails,
+      "launch_failed",
+    );
+  }
+  if (result.error || result.status !== 0 || result.signal) {
+    throw new ProviderRunnerError(
+      "PROVIDER_FAILED",
+      result.error?.message ||
+        (result.signal
+          ? `${request.provider} terminated by ${result.signal}`
+          : `${request.provider} exited with status ${result.status}`),
+      {
+        ...processDetails,
+        stderr: stderrPath
+          ? readStderrTail(stderrPath)
+          : String(result.stderr || "").slice(-STDERR_LIMIT),
+      },
+      "failed",
+    );
+  }
+  let response;
+  if (lastMessagePath) {
+    try {
+      response = fs.readFileSync(lastMessagePath, "utf8");
+    } catch (error) {
+      throw new ProviderRunnerError(
+        "PROVIDER_OUTPUT_FAILED",
+        `Codex did not write its final message: ${error.message}`,
+        { provider: request.provider },
+        "failed",
+      );
+    }
+    if (response.trim().length === 0) {
+      throw new ProviderRunnerError(
+        "PROVIDER_OUTPUT_FAILED",
+        "Codex wrote an empty final message",
+        { provider: request.provider },
+        "failed",
+      );
+    }
+  } else response = String(result.stdout || "");
+  const rawResponse = response;
+  if (request.review_kind) {
+    try {
+      response = extractReviewTransport(rawResponse, request.provider);
+      parseReviewProviderResponse(request.review_kind, response);
+    } catch (error) {
+      throw new ProviderRunnerError(
+        "INVALID_REVIEW_OUTPUT",
+        error.message,
+        {
+          provider: request.provider,
+          raw_response: rawResponse,
+          transport: request.provider,
+        },
+        "failed",
+      );
+    }
+  } else response = response.trim();
+  return {
+    outcome: "completed",
+    provider: request.provider,
+    model: request.model || null,
+    effort: request.effort || null,
+    access: request.access,
+    deadline_ms: request.deadline_ms,
+    response,
+    ...(request.review_kind
+      ? { raw_response: rawResponse, transport: request.provider }
+      : {}),
+  };
 }
 
 async function run(argv = process.argv.slice(2), stdin = process.stdin) {
@@ -512,7 +767,31 @@ async function run(argv = process.argv.slice(2), stdin = process.stdin) {
   if (command !== "run") {
     throw new ProviderRunnerError("INVALID_ARGUMENTS", usage());
   }
-  return runProvider(await requestFromCliOptions(options, stdin));
+  if (options.activity !== undefined && options.activity !== "stderr") {
+    throw new ProviderRunnerError(
+      "INVALID_ARGUMENTS",
+      "--activity must be stderr",
+    );
+  }
+  const request = await requestFromCliOptions(options, stdin);
+  if (!options.activity) return runProvider(request);
+  // Losing the progress reader must not interrupt supervision of a live writer.
+  const stderr = process.stderr;
+  let available = true;
+  function disableProgress() {
+    available = false;
+  }
+  stderr.on("error", disableProgress);
+  try {
+    return await runProvider(request, {
+      activity(line) {
+        if (available && !stderr.destroyed && !stderr.writableNeedDrain)
+          stderr.write(line);
+      },
+    });
+  } finally {
+    stderr.off("error", disableProgress);
+  }
 }
 
 if (require.main === module) {

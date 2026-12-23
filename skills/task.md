@@ -506,6 +506,21 @@ process. Reviews use `read`; planning, replan, execution, and repair use
 `write`. The runner returns only Codex's isolated final message rather than its
 rendered stdout transcript. Pass a model only when configured.
 
+For a Codex writer, add `--activity stderr` to either runner request form
+to see a launch line and minute updates with elapsed and quiet times, the
+last activity label, open tool count and idle state. A foreground shell may
+buffer stderr until exit. To watch live, run the same invocation in the
+background with stderr redirected to a private, readable file and follow
+that file while the attempt runs. Keep stdout separate for the result.
+Activity lines precede any final stderr error JSON. Treat the file as private
+because the final error can contain provider diagnostics.
+
+After 15 minutes of observed silence with no tool open, a Codex writer can
+return `timed_out/PROVIDER_IDLE`. Sleep resets the silence window. Missing
+or unreliable events leave only the original deadline, which also applies
+while tools run. A heartbeat reports the runner's observations and does
+not prove that the writer is making progress.
+
 For review runner requests, explicitly set `review_kind: "plan"` or `"code"`
 (also `"code"` for Direct). This selects the lane's native JSON Schema:
 Claude uses `--output-format json --json-schema` and reads `structured_output`;
@@ -637,8 +652,10 @@ cleared. Recover without request JSON **before** claiming or invoking a retry:
 do_task recover-provider --id "$DO_TASK_ID"
 ```
 
-For `timed_out`, all four required roles are writers and retain their exact
-attempt as `termination_unconfirmed`. A timeout is not proof of termination.
+For `timed_out`, including `PROVIDER_IDLE`, all four required roles are writers
+and retain their exact attempt as `termination_unconfirmed`. Record the actual
+code and one-line message with `block-provider`. Even if the launcher exits,
+descendants may still be writing. Follow `confirm_writer_stopped` on resume.
 After retry approval and the user's confirmation that this exact writer has
 stopped, recover using its retained identity:
 
