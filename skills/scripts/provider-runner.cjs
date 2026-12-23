@@ -60,13 +60,14 @@ function usage() {
     "  failed/PROVIDER_OUTPUT_TOO_LARGE: captured output exceeded the buffer limit (ENOBUFS).",
     "  failed/PROVIDER_FAILED: process error, nonzero exit or Claude signal after launch.",
     `  Process failures include up to the last ${STDERR_LIMIT} characters of stderr.`,
+    `  Failed Codex writes also include the last JSON fatal message in details.fatal_message (last ${STDERR_LIMIT} characters) when available.`,
     "  failed/PROVIDER_OUTPUT_FAILED: missing or empty Codex final message.",
     "  failed/INVALID_REVIEW_OUTPUT: invalid review response.",
     "",
     "Codex writes only: --activity stderr prints a launch line and minute updates",
     "with safe activity labels, elapsed and quiet times, tool count and idle state.",
     "These lines precede any final stderr error JSON. Result stdout is unchanged.",
-    "Missing or unreliable events leave only the deadline. Sleep resets silence.",
+    "Missing, dropped or unreliable events leave only the deadline. Sleep resets silence.",
     "All timed_out writers retain ownership. Block with the exact attempt ID and",
     "fence. Recover only after retry approval and confirmation the writer stopped.",
     "",
@@ -360,7 +361,7 @@ const TOOL_ITEMS = new Set([
   "web_search",
 ]);
 
-// Only allowlisted labels can leave the event reader. An uncertain lifecycle
+// Only allowlisted labels can appear in activity reports. An uncertain lifecycle
 // makes the deadline the sole stop condition for the rest of this run.
 function observeEvent(event, tools) {
   const { type, item } = event;
@@ -414,6 +415,7 @@ function writerEvents() {
   let length = 0;
   let skipping = false;
   let last = "launch";
+  let fatalMessage;
 
   function disable() {
     // Keep reading labels, but never trust tool lifecycles again.
@@ -440,6 +442,19 @@ function writerEvents() {
       try {
         const event = JSON.parse(decoder.decode(line.subarray(0, length)));
         label = observeEvent(event, tools);
+        if (label === "error" || label === "turn.failed") {
+          const message = label === "error" ? event.message : event.error?.message;
+          if (typeof message === "string" && message.trim())
+            fatalMessage = message.slice(-STDERR_LIMIT);
+        } else if (
+          label === "error.completed" &&
+          /^in-process app-server event stream lagged; dropped \d+ events$/.test(
+            event.item.message,
+          )
+        ) {
+          // A dropped tool start makes even an empty tool map unreliable.
+          disable();
+        }
       } catch {
         label = null;
       }
@@ -453,6 +468,9 @@ function writerEvents() {
   return {
     consume,
     disable,
+    get fatalMessage() {
+      return fatalMessage;
+    },
     get last() {
       return last;
     },
@@ -515,7 +533,14 @@ function runWriter(request, invocation, stderrFd, dependencies) {
       child.stdin?.destroy();
       child.stdout?.destroy();
       child.unref();
-      resolve({ pid: child.pid, status, signal, error: processError, stopped });
+      resolve({
+        pid: child.pid,
+        status,
+        signal,
+        error: processError,
+        stopped,
+        fatalMessage: events.fatalMessage,
+      });
     }
 
     function stop(reason, quietMs) {
@@ -704,6 +729,7 @@ function providerResult(request, result, lastMessagePath, stderrPath) {
         stderr: stderrPath
           ? readStderrTail(stderrPath)
           : String(result.stderr || "").slice(-STDERR_LIMIT),
+        ...(result.fatalMessage ? { fatal_message: result.fatalMessage } : {}),
       },
       "failed",
     );

@@ -161,6 +161,26 @@ describe("vNext fresh-context provider runner", () => {
     }
   });
 
+  test("dropped Codex events leave tool ownership unknown for the rest of the run", async () => {
+    const lines = [];
+    const result = await writer(
+      `
+      emit({ type: "turn.started" });
+      item("completed", "error", "warning", {
+        message: "in-process app-server event stream lagged; dropped 12 events"
+      });
+      item("completed", "agent_message", "later", { text: "working" });
+      setTimeout(done, 300);
+    `,
+      { activity: (line) => lines.push(line) },
+    );
+    assert.equal(result.response, "final message");
+    assert.match(
+      lines.join(""),
+      /last=agent_message\.completed tools=unknown idle=deadline-only/,
+    );
+  });
+
   test("reports later safe activity without rearming idle after a malformed line", async () => {
     const lines = [];
     const result = await writer(
@@ -256,6 +276,34 @@ describe("vNext fresh-context provider runner", () => {
       ),
       { code: "PROVIDER_FAILED", outcome: "failed" },
     );
+  });
+
+  test("failed Codex writes retain the last bounded JSON fatal message separately from stderr", async () => {
+    const lines = [];
+    await assert.rejects(
+      writer(
+        `
+        console.error("stderr diagnostic");
+        emit({ type: "error", message: "private-first" });
+        emit({ type: "turn.failed", error: { message: "x".repeat(2200) + "private-unsupported-model" } });
+        item("completed", "error", "warning", { message: "private-warning" });
+        process.exitCode = 1;
+        setTimeout(() => {}, 80);
+      `,
+        { activity: (line) => lines.push(line) },
+      ),
+      (error) => {
+        assert.equal(error.code, "PROVIDER_FAILED");
+        assert.equal(error.details.stderr, "stderr diagnostic\n");
+        assert.equal(
+          error.details.fatal_message,
+          ("x".repeat(2200) + "private-unsupported-model").slice(-2000),
+        );
+        return true;
+      },
+    );
+    assert.match(lines.join(""), /last=error\.completed tools=0 idle=armed/);
+    assert.doesNotMatch(lines.join(""), /private-/);
   });
 
   test("provides side-effect-free top-level and subcommand help", () => {
