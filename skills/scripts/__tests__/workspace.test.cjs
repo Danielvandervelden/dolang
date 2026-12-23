@@ -2585,6 +2585,8 @@ if (args[2] === "noisy" || (args[2] === "diff" && args[3] === "--binary")) {
     const reopened = refreshKernel(fixture, "reopen-managed", request);
     assert.equal(reopened.task_root, cwd);
     assert.equal(reopened.state.status, "scoped");
+    const opening = reopened.state.revision_epochs.current.opening_feedback;
+    assert.equal(opening.kind, "replan");
     const { reviews } = reopened.state;
     for (const [key, limit] of Object.entries(
       before.revision_epochs.base_limits,
@@ -2699,6 +2701,11 @@ if (args[2] === "noisy" || (args[2] === "diff" && args[3] === "--binary")) {
     assert.throws(() => claim("execution"), { code: "ATTEMPT_ROLE_CONFLICT" });
     transition("planned", "executing");
     resume("resume_execution");
+    const unmarked = readTask(fixture).state;
+    delete unmarked.revision_epochs.current.opening_feedback.kind;
+    assert.throws(() => validateState(unmarked, taskId), {
+      code: "INVALID_REVISION_EPOCH_STATE",
+    });
     const writer = claim("execution");
     assert.ok(writer.brief.includes(request.feedback));
     assert.ok(writer.brief.includes(replacement.trim()));
@@ -2741,6 +2748,9 @@ if (args[2] === "noisy" || (args[2] === "diff" && args[3] === "--binary")) {
       source: "user",
       feedback: "Correct the separate file.",
     });
+    const { current, history } = again.state.revision_epochs;
+    assert.deepEqual(history[1].opening_feedback, opening);
+    assert.equal(Object.hasOwn(current.opening_feedback, "kind"), false);
     assert.deepEqual(
       again.state.revision_epochs.history[1].execution_anchor,
       state.revision_epochs.current.execution_anchor,

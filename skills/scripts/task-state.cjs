@@ -204,9 +204,7 @@ function currentEpoch(state) {
 }
 
 function isDeliveredReplan(state) {
-  return Boolean(
-    currentEpoch(state).opening_feedback && state.reviews.replan.used,
-  );
+  return currentEpoch(state).opening_feedback?.kind === "replan";
 }
 
 function executionAnchorRef(taskId, epoch) {
@@ -2725,7 +2723,13 @@ function validateReviews(reviews, mode, status, identity) {
   }
   if (reviews.accounting_version === REVIEW_ACCOUNTING_VERSION) {
     validateReviewAccountingV2(reviews, mode, status, identity);
-    const replanned = identity.openingFeedback && reviews.replan.used > 0;
+    const replanned = identity.openingFeedback?.kind === "replan";
+    if (identity.openingFeedback && replanned !== (reviews.replan.used > 0)) {
+      throw new VNextTaskStateError(
+        "INVALID_REVISION_EPOCH_STATE",
+        "The delivered reopen route must match the epoch's replan usage",
+      );
+    }
     if (identity.executionAnchor !== undefined) {
       if (!replanned || ["scoped", "planned"].includes(status)) {
         throw new VNextTaskStateError(
@@ -2751,15 +2755,20 @@ function validateReviews(reviews, mode, status, identity) {
   );
 }
 
-function validateEpochOpeningFeedback(feedback) {
+function validateEpochOpeningFeedback(epoch, history) {
+  const feedback = epoch.opening_feedback;
   if (feedback === null) return;
   if (
     !feedback ||
     typeof feedback !== "object" ||
     Array.isArray(feedback) ||
     Object.keys(feedback).some(
-      (key) => !["source", "feedback", "opened_at"].includes(key),
+      (key) => !["source", "feedback", "opened_at", "kind"].includes(key),
     ) ||
+    (Object.hasOwn(feedback, "kind") &&
+      (feedback.kind !== "replan" ||
+        epoch.opening_feature !== undefined ||
+        history[epoch.number - 2]?.delivery?.status !== "recorded")) ||
     !["user", "pull_request"].includes(feedback.source) ||
     typeof feedback.feedback !== "string" ||
     !feedback.feedback.trim() ||
@@ -2820,7 +2829,7 @@ function validateRevisionEpochs(state) {
       "revision_epochs must retain an immutable base snapshot, one current epoch, and ordered history",
     );
   }
-  validateEpochOpeningFeedback(epochs.current.opening_feedback);
+  validateEpochOpeningFeedback(epochs.current, epochs.history);
   validateFeatureOpening(epochs.current.opening_feature, epochs.current.number);
   if (
     epochs.current.number !== epochs.history.length + 1 ||
@@ -2882,7 +2891,7 @@ function validateRevisionEpochs(state) {
       );
     }
     namespaces.add(entry.artifact_namespace);
-    validateEpochOpeningFeedback(entry.opening_feedback);
+    validateEpochOpeningFeedback(entry, epochs.history);
     validateFeatureOpening(entry.opening_feature, number);
     const closedStatus = entry.closed_status || "delivered";
     if (!["ready", "handed_off", "delivered"].includes(closedStatus)) {
@@ -5746,6 +5755,7 @@ function reopenManagedForCorrection(options) {
             source,
             feedback: failure,
             opened_at: now,
+            ...(replan ? { kind } : {}),
           },
           opened_at: now,
         },
