@@ -3779,8 +3779,12 @@ function verifyApprovedReviewTree(binding, state, code) {
       "The latest approved Managed review scope is required",
     );
   }
+  return verifyReviewSnapshot(binding, state.task_id, epoch, scope, code);
+}
+
+function verifyReviewSnapshot(binding, taskId, epoch, scope, code) {
   const { reviewRef } = revisionArtifactIdentity(
-    state.task_id,
+    taskId,
     epoch.number,
     epoch.artifact_namespace,
     "code",
@@ -3859,6 +3863,51 @@ function verifyNoOpRepairTree(binding, task, ordinal, code) {
   return tree;
 }
 
+function deliveryProofFiles(binding, state, snapshotTree) {
+  const baseline = state.workspace.baseline_tree;
+  const current = deliveryChangedFiles(binding.path, baseline, snapshotTree);
+  const refresh = state.base_refreshes?.at(-1);
+  if (state.mode !== "managed" || (refresh && current.length)) return current;
+
+  // Restored paths disappear from the current diff. After a refresh the
+  // whole-tree check only needs one delivered delta on the active baseline.
+  const files = new Set(current);
+  const { history } = state.revision_epochs;
+  const code = "DELIVERY_TASK_CONTENT_UNPROVEN";
+  for (let i = history.length - 1; i >= 0; i--) {
+    const epoch = history[i];
+    if (refresh && epoch.number < refresh.epoch) break;
+    if (epoch.delivery.status !== "recorded") continue;
+    const scope = epoch.reviews.latest_approved_scope;
+    if (!scope || scope.epoch !== epoch.number) {
+      throw new VNextWorkspaceError(
+        code,
+        `Missing approved review scope for delivered round ${epoch.number}`,
+      );
+    }
+    try {
+      const tree = verifyReviewSnapshot(
+        binding,
+        state.task_id,
+        epoch,
+        scope,
+        code,
+      );
+      for (const file of deliveryChangedFiles(binding.path, baseline, tree)) {
+        files.add(file);
+      }
+    } catch (error) {
+      throw new VNextWorkspaceError(
+        code,
+        `Cannot prove the approved snapshot for delivered round ${epoch.number}: ${error.message}`,
+        error.details,
+      );
+    }
+    if (refresh && files.size) break;
+  }
+  return [...files];
+}
+
 function verifyTaskContentInCommit(binding, task, commit) {
   let snapshotTree;
   let source;
@@ -3874,11 +3923,7 @@ function verifyTaskContentInCommit(binding, task, commit) {
     source = "current_task_delta";
   }
 
-  const files = deliveryChangedFiles(
-    binding.path,
-    task.state.workspace.baseline_tree,
-    snapshotTree,
-  );
+  const files = deliveryProofFiles(binding, task.state, snapshotTree);
   assertTaskExcluded(files, task.state.task_id);
   if (files.length === 0) {
     throw new VNextWorkspaceError(
@@ -3906,6 +3951,12 @@ function verifyTaskContentInCommit(binding, task, commit) {
           committed_tree: committedTree,
           approved_tree: snapshotTree,
           verified_tree: verification?.source_tree ?? null,
+          mismatches:
+            committedTree === snapshotTree
+              ? []
+              : deliveryChangedFiles(binding.path, snapshotTree, committedTree).map(
+                  (file) => ({ file }),
+                ),
         },
       );
     }

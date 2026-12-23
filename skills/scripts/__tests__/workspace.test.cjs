@@ -115,7 +115,7 @@ describe("vNext immutable Git workspace", () => {
     git("commit", "-m", "test: initial");
   }
 
-  function advanceToVerification(taskId, cwd = root) {
+  function advanceToExecution(taskId, cwd) {
     consumeReview({ cwd, taskId, kind: "plan" });
     const attempt = claimAttempt({
       cwd,
@@ -153,6 +153,10 @@ describe("vNext immutable Git workspace", () => {
       expectedStatus: "planned",
       nextStatus: "executing",
     });
+  }
+
+  function advanceToVerification(taskId, cwd = root) {
+    advanceToExecution(taskId, cwd);
     transitionTask({
       cwd,
       taskId,
@@ -2568,6 +2572,96 @@ if (args[2] === "noisy" || (args[2] === "diff" && args[3] === "--binary")) {
     return cleanupTaskWorktree({ cwd: root, taskId });
   }
 
+  test("proves restored files across delivered repair and replan rounds", () => {
+    fs.writeFileSync(path.join(root, "overlap.txt"), original);
+    git("add", "overlap.txt");
+    git("commit", "-m", "test: second tracked file");
+    const taskId = "restore-delivery";
+    const fixture = deliveredTask(taskId);
+    const { cwd, directory } = fixture;
+    const gitAt = (...args) => git("-C", cwd, ...args);
+    const deliver = () =>
+      deliverTask({
+        ...fixture,
+        authorized: true,
+        applicableActions: ["commit"],
+        target: { branch: `fix/${taskId}`, commit: gitAt("rev-parse", "HEAD") },
+      });
+    const first = readTask(fixture).state.reviews.latest_approved_scope;
+    reopenManagedForCorrection({
+      ...fixture,
+      source: "user",
+      feedback: "Move the edit to overlap.txt.",
+    });
+    captureRepairAnchor(fixture);
+    fs.writeFileSync(path.join(cwd, "dirty.txt"), "committed\n");
+    fs.writeFileSync(path.join(cwd, "overlap.txt"), edit);
+    finishCorrection({ ...fixture, kind: "repair" });
+    refreshApproval(fixture);
+    refreshHandoff(fixture);
+
+    gitAt("commit", "-m", "test: omit the restore", "--", "overlap.txt");
+    assert.throws(deliver, (error) => {
+      assert.equal(error.code, "DELIVERY_TASK_CONTENT_UNPROVEN");
+      assert.equal(error.details.mismatches[0].file, "dirty.txt");
+      return true;
+    });
+    const { delivery } = readTask(fixture).state;
+    assert.equal(delivery.status, "pending");
+    assert.equal(delivery.receipt, null);
+    gitAt("commit", "-m", "test: restore the first file", "--", "dirty.txt");
+    assert.equal(deliver().receipt.epoch, 2);
+
+    reopenManagedForCorrection({
+      ...fixture,
+      source: "user",
+      kind: "replan",
+      feedback: "Remove the edit entirely.",
+    });
+    fs.writeFileSync(
+      path.join(directory, "plan.md"),
+      "# Plan\n\nRestore overlap.txt.\n",
+    );
+    finishCorrection({ ...fixture, kind: "replan" });
+    advanceToExecution(taskId, cwd);
+    const { attempt } = claimAttempt({
+      ...fixture,
+      role: "execution",
+      provider: "codex",
+      access: "write",
+    });
+    fs.writeFileSync(path.join(cwd, "overlap.txt"), original);
+    completeAttempt({ ...fixture, attemptId: attempt.id, fence: attempt.fence });
+    transitionTask({
+      ...fixture,
+      expectedStatus: "executing",
+      nextStatus: "verifying",
+    });
+    const scope = refreshApproval(fixture);
+    assert.equal(
+      scope.final_tree,
+      readTask(fixture).state.workspace.baseline_tree,
+    );
+    refreshHandoff(fixture);
+    fs.writeFileSync(path.join(cwd, "staged.txt"), "unrelated\n");
+    gitAt("commit", "-am", "test: full revert with unrelated later work");
+
+    gitAt("update-ref", "-d", first.final_ref, first.final_snapshot_commit);
+    assert.throws(deliver, {
+      code: "DELIVERY_TASK_CONTENT_UNPROVEN",
+      message: /round 1\b/i,
+    });
+    gitAt("update-ref", first.final_ref, first.final_snapshot_commit, "");
+    const { receipt } = deliver();
+    assert.equal(receipt.kind, "verified_external");
+    assert.equal(receipt.epoch, 3);
+    assert.deepEqual(receipt.evidence.task_content.changed_files.sort(), [
+      "dirty.txt",
+      "overlap.txt",
+    ]);
+    assert.equal(receipt.evidence.task_content.matched_entries, 2);
+  });
+
   test("replans delivered work before execution and reviews the entire epoch across retries", () => {
     const taskId = "revise-delivery";
     const fixture = deliveredTask(taskId, { localOnly: true });
@@ -3647,12 +3741,13 @@ if (args[2] === "noisy" || (args[2] === "diff" && args[3] === "--binary")) {
       applicable_actions: ["commit", "push"],
       target: { branch, commit, remote: "origin" },
     });
-    refreshKernel(
+    const refused = refreshKernel(
       fixture,
       "deliver",
       delivery(extra),
       "DELIVERY_TASK_CONTENT_UNPROVEN",
     );
+    assert.deepEqual(refused.details.mismatches, [{ file: "unreviewed.txt" }]);
     assert.equal(readTask(fixture).state.delivery.receipt, null);
     git("-C", fixture.cwd, "revert", "--no-edit", extra);
     const exact = git("-C", fixture.cwd, "rev-parse", "HEAD");
