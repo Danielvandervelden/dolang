@@ -4,7 +4,8 @@ const assert = require("node:assert/strict");
 const fs = require("fs");
 const os = require("os");
 const path = require("path");
-const { spawnSync } = require("node:child_process");
+const { spawn: spawnChild, spawnSync } = require("node:child_process");
+const { setTimeout: delay } = require("node:timers/promises");
 const { Readable } = require("node:stream");
 const { afterEach, beforeEach, describe, test } = require("node:test");
 const {
@@ -25,6 +26,286 @@ describe("vNext fresh-context provider runner", () => {
 
   afterEach(() => fs.rmSync(root, { recursive: true, force: true }));
 
+  function writer(script, dependencies = {}, request = {}) {
+    const program = `
+      const fs = require("fs");
+      const emit = (event) => console.log(JSON.stringify(event));
+      const item = (phase, type, id, fields) =>
+        emit({ type: "item." + phase, item: { type, id, ...fields } });
+      const done = () => fs.writeFileSync(process.argv[1], "final message");
+      ${script}
+    `;
+    return runProvider(
+      {
+        provider: "codex",
+        workspace: root,
+        access: "write",
+        prompt: "private-prompt",
+        deadline_ms: 3000,
+        ...request,
+      },
+      {
+        idleMs: 160,
+        tickMs: 10,
+        heartbeatMs: 20,
+        spawn(command, args, options) {
+          const output = args[args.indexOf("--output-last-message") + 1];
+          return spawnChild(process.execPath, ["-e", program, output], options);
+        },
+        ...dependencies,
+      },
+    );
+  }
+
+  test("stops a silent writer early with only safe activity and uncertain ownership", async () => {
+    const lines = [];
+    await assert.rejects(
+      writer(
+        `
+        console.error("private-stderr");
+        item("started", "todo_list", "private-id", { items: [] });
+        item("completed", "agent_message", "private-id2", { text: "private-text" });
+        setInterval(() => {}, 1000);
+      `,
+        { activity: (line) => lines.push(line) },
+      ),
+      (error) => {
+        assert.equal(error.code, "PROVIDER_IDLE");
+        assert.equal(error.outcome, "timed_out");
+        assert.ok(error.details.quiet_ms >= 160);
+        assert.match(
+          error.message,
+          /silent for \d+ms after agent_message.completed/,
+        );
+        assert.match(error.message, /may still be running/);
+        assert.doesNotMatch(
+          error.message + JSON.stringify(error.details),
+          /private-|\n/,
+        );
+        return true;
+      },
+    );
+    assert.match(lines[0], /last=launch .*idle=unavailable/);
+    assert.match(
+      lines.join(""),
+      /last=agent_message.completed tools=0 idle=armed/,
+    );
+    assert.doesNotMatch(lines.join(""), /private-/);
+  });
+
+  test("steady events survive multiple idle windows but never extend the deadline", async () => {
+    const steady = `
+      item("started", "todo_list", "plan", { items: [] });
+      const timer = setInterval(() => item("updated", "todo_list", "plan", { items: [] }), 40);
+    `;
+    const result = await writer(
+      steady +
+        `
+      setTimeout(() => { clearInterval(timer); done(); }, 420);
+    `,
+    );
+    assert.equal(result.response, "final message");
+    const busy =
+      steady +
+      'item("started", "command_execution", "cmd", { status: "in_progress" });';
+    await assert.rejects(writer(busy, {}, { deadline_ms: 1000 }), {
+      code: "PROVIDER_TIMEOUT",
+      outcome: "timed_out",
+    });
+  });
+
+  test("waits for all overlapping tools and starts a fresh window after completion", async () => {
+    const lines = [];
+    await assert.rejects(
+      writer(
+        `
+        item("started", "command_execution", "private-command-id", { command: "private-command" });
+        item("started", "mcp_tool_call", "private-tool-id", { arguments: "private-args" });
+        item("updated", "command_execution", "private-command-id");
+        item("completed", "mcp_tool_call", "private-tool-id");
+        item("completed", "agent_message", "other", { text: "private-message" });
+        setTimeout(() => item("completed", "command_execution", "private-command-id"), 350);
+        setInterval(() => {}, 1000);
+      `,
+        { activity: (line) => lines.push(line) },
+      ),
+      (error) => {
+        assert.equal(error.code, "PROVIDER_IDLE");
+        assert.equal(
+          error.details.last_activity,
+          "command_execution.completed",
+        );
+        assert.ok(error.details.quiet_ms >= 160);
+        return true;
+      },
+    );
+    assert.match(lines.join(""), /tools=1 idle=tool-open/);
+    assert.doesNotMatch(lines.join(""), /private-/);
+  });
+
+  test("missing, partial, lost or unreliable streams leave the deadline in force", async () => {
+    for (const output of [
+      "",
+      'process.stdout.write("{");',
+      'console.log("not JSON");',
+      'emit({ type: "unrecognized" });',
+      'item("started", "unknown_tool", "id");',
+      "process.stdout.end();",
+    ]) {
+      const result = await writer(`
+        ${output && 'emit({ type: "turn.started" });'}
+        ${output}
+        setTimeout(done, 300);
+      `);
+      assert.equal(result.response, "final message");
+    }
+  });
+
+  test("dropped Codex events leave tool ownership unknown for the rest of the run", async () => {
+    const lines = [];
+    const result = await writer(
+      `
+      emit({ type: "turn.started" });
+      item("completed", "error", "warning", {
+        message: "in-process app-server event stream lagged; dropped 12 events"
+      });
+      item("completed", "agent_message", "later", { text: "working" });
+      setTimeout(done, 300);
+    `,
+      { activity: (line) => lines.push(line) },
+    );
+    assert.equal(result.response, "final message");
+    assert.match(
+      lines.join(""),
+      /last=agent_message\.completed tools=unknown idle=deadline-only/,
+    );
+  });
+
+  test("reports later safe activity without rearming idle after a malformed line", async () => {
+    const lines = [];
+    const result = await writer(
+      `
+      item("started", "command_execution", "private-id");
+      console.log("private-malformed");
+      item("completed", "command_execution", "private-id", { aggregated_output: "private-output" });
+      setTimeout(done, 300);
+    `,
+      { activity: (line) => lines.push(line) },
+    );
+    assert.equal(result.response, "final message");
+    assert.match(
+      lines.join(""),
+      /last=command_execution\.completed tools=unknown idle=deadline-only/,
+    );
+    assert.doesNotMatch(lines.join(""), /private-/);
+  });
+
+  test("resets silence when wall time jumps near expiry", async () => {
+    let offset = 0;
+    const result = await writer(
+      `
+      emit({ type: "turn.started" });
+      setTimeout(done, 365);
+    `,
+      {
+        idleMs: 300,
+        wallNow: () => Date.now() + offset,
+        activity(line) {
+          if (
+            line.includes("idle=armed") &&
+            Number(line.match(/quiet=(\d+)/)[1]) >= 190
+          )
+            offset = 3_600_000;
+        },
+      },
+    );
+    assert.equal(offset, 3_600_000);
+    assert.equal(result.response, "final message");
+  });
+
+  test("a failed launcher signal preserves the idle outcome without waiting for exit", async () => {
+    let child;
+    try {
+      await assert.rejects(
+        writer("", {
+          spawn(command, args, options) {
+            child = spawnChild(
+              process.execPath,
+              [
+                "-e",
+                `
+            console.log('{"type":"turn.started"}');
+            setInterval(() => {}, 1000);
+          `,
+              ],
+              options,
+            );
+            child.kill = () => {
+              child.emit("error", new Error("signal refused"));
+              return false;
+            };
+            return child;
+          },
+        }),
+        { code: "PROVIDER_IDLE", outcome: "timed_out" },
+      );
+      assert.ok(process.kill(child.pid, 0));
+    } finally {
+      if (child?.pid) process.kill(child.pid, "SIGKILL");
+    }
+  });
+
+  test("distinguishes writer launch failure from a broken prompt pipe after launch", async () => {
+    assert.throws(() => writer("", {}, { deadline_ms: 999 }), {
+      code: "INVALID_DEADLINE",
+    });
+    await assert.rejects(
+      writer("", {
+        spawn: (command, args, options) =>
+          spawnChild(path.join(root, "missing"), args, options),
+      }),
+      { code: "PROVIDER_LAUNCH_FAILED", outcome: "launch_failed" },
+    );
+    await assert.rejects(
+      writer(
+        "fs.closeSync(0); setTimeout(() => process.exit(1), 50);",
+        {},
+        {
+          prompt: "x".repeat(4 * 1024 * 1024),
+        },
+      ),
+      { code: "PROVIDER_FAILED", outcome: "failed" },
+    );
+  });
+
+  test("failed Codex writes retain the last bounded JSON fatal message separately from stderr", async () => {
+    const lines = [];
+    await assert.rejects(
+      writer(
+        `
+        console.error("stderr diagnostic");
+        emit({ type: "error", message: "private-first" });
+        emit({ type: "turn.failed", error: { message: "x".repeat(2200) + "private-unsupported-model" } });
+        item("completed", "error", "warning", { message: "private-warning" });
+        process.exitCode = 1;
+        setTimeout(() => {}, 80);
+      `,
+        { activity: (line) => lines.push(line) },
+      ),
+      (error) => {
+        assert.equal(error.code, "PROVIDER_FAILED");
+        assert.equal(error.details.stderr, "stderr diagnostic\n");
+        assert.equal(
+          error.details.fatal_message,
+          ("x".repeat(2200) + "private-unsupported-model").slice(-2000),
+        );
+        return true;
+      },
+    );
+    assert.match(lines.join(""), /last=error\.completed tools=0 idle=armed/);
+    assert.doesNotMatch(lines.join(""), /private-/);
+  });
+
   test("provides side-effect-free top-level and subcommand help", () => {
     for (const args of [["--help"], ["run", "--help"], ["-h"]]) {
       const result = spawnSync(process.execPath, [RUNNER, ...args], {
@@ -43,18 +324,78 @@ describe("vNext fresh-context provider runner", () => {
     assert.deepEqual(fs.readdirSync(root), []);
   });
 
-  test("starts non-persistent Claude and Codex processes without a shell", () => {
+  test("both CLI forms opt into safe stderr progress separately from the result", () => {
+    fs.writeFileSync(
+      path.join(root, "codex"),
+      `#!/usr/bin/env node
+      console.error("private-stderr");
+      console.log("private-transcript");
+      require("fs").writeFileSync(process.argv[process.argv.indexOf("--output-last-message") + 1], "result");
+    `,
+      { mode: 0o700 },
+    );
+    const request = {
+      provider: "codex",
+      workspace: root,
+      access: "write",
+      prompt: "private-prompt",
+      deadline_ms: 5000,
+    };
+    const json = ["--request-json", "-"];
+    const flags = [
+      "--provider",
+      "codex",
+      "--workspace",
+      root,
+      "--prompt-file",
+      "-",
+      "--access",
+      "write",
+      "--deadline-ms",
+      "5000",
+    ];
+    for (const [args, progress] of [
+      [json, false],
+      [json, true],
+      [flags, true],
+    ]) {
+      const result = spawnSync(
+        process.execPath,
+        [RUNNER, "run", ...args, ...(progress ? ["--activity", "stderr"] : [])],
+        {
+          env: {
+            ...process.env,
+            PATH: root + path.delimiter + process.env.PATH,
+          },
+          input: args === json ? JSON.stringify(request) : request.prompt,
+          encoding: "utf8",
+        },
+      );
+      assert.equal(result.status, 0, result.stderr);
+      assert.equal(JSON.parse(result.stdout).response, "result");
+      if (progress) assert.match(result.stderr, /last=launch/);
+      else assert.equal(result.stderr, "");
+      assert.doesNotMatch(result.stdout + result.stderr, /private-/);
+    }
+  });
+
+  test("starts non-persistent Claude and Codex processes without a shell", async () => {
     const calls = [];
     const spawn = (command, args, options) => {
       calls.push({ command, args, options });
       if (command === "codex") {
         const outputIndex = args.indexOf("--output-last-message") + 1;
-        fs.writeFileSync(args[outputIndex], "agent result\n", "utf8");
-        return {
-          status: 0,
-          stdout: "rendered transcript that must be ignored\n",
-          stderr: "",
-        };
+        return spawnChild(
+          process.execPath,
+          [
+            "-e",
+            `const fs = require("fs");
+           if (fs.readFileSync(0, "utf8") !== "Implement the approved plan.") process.exit(1);
+           fs.writeFileSync(process.argv[1], "agent result\\n");`,
+            args[outputIndex],
+          ],
+          options,
+        );
       }
       return { status: 0, stdout: "agent result\n", stderr: "" };
     };
@@ -71,7 +412,7 @@ describe("vNext fresh-context provider runner", () => {
       },
       { spawn },
     );
-    const codex = runProvider(
+    const codex = await runProvider(
       {
         provider: "codex",
         model: null,
@@ -131,17 +472,21 @@ describe("vNext fresh-context provider runner", () => {
     assert.equal(calls[0].options.timeout, 5_000);
     assert.equal(calls[0].options.killSignal, "SIGKILL");
     assert.equal(calls[1].command, "codex");
-    assert.deepEqual(calls[1].args.slice(0, 6), [
+    assert.deepEqual(calls[1].args.slice(0, 7), [
       "exec",
       "--ephemeral",
       "-C",
       root,
       "--approve-for-me",
+      "--json",
       "--output-last-message",
     ]);
-    assert.equal(path.basename(calls[1].args[6]), "last-message.txt");
-    assert.equal(calls[1].args[7], "-");
-    assert.equal(fs.existsSync(path.dirname(calls[1].args[6])), false);
+    assert.equal(path.basename(calls[1].args[7]), "last-message.txt");
+    assert.equal(calls[1].args[8], "-");
+    assert.equal(fs.existsSync(path.dirname(calls[1].args[7])), false);
+    assert.equal(calls[1].options.shell, undefined);
+    assert.equal(calls[1].options.timeout, undefined);
+    assert.equal(calls[1].options.killSignal, undefined);
     assert.equal(Object.hasOwn(calls[0].options, "shell"), false);
     assert.doesNotMatch(
       providerCommand({
@@ -352,7 +697,7 @@ describe("vNext fresh-context provider runner", () => {
     });
   });
 
-  test("keeps only the final message or diagnostic tail from large Codex runs", () => {
+  test("keeps only the final message or diagnostic tail from large Codex runs", async () => {
     const child = `
       const fs = require("fs");
       const chunk = Buffer.alloc(64 * 1024, "x");
@@ -379,7 +724,7 @@ describe("vNext fresh-context provider runner", () => {
           spawn(command, args, options) {
             const output = args[args.indexOf("--output-last-message") + 1];
             directory = path.dirname(output);
-            return spawnSync(
+            return spawnChild(
               process.execPath,
               ["-e", child, output, String(status), suffix],
               options,
@@ -389,11 +734,11 @@ describe("vNext fresh-context provider runner", () => {
       );
     }
 
-    const result = runWithExit(0);
+    const result = await runWithExit(0);
     assert.equal(result.outcome, "completed");
     assert.equal(result.response, "final message");
     assert.equal(fs.existsSync(directory), false);
-    assert.throws(
+    await assert.rejects(
       () => runWithExit(1),
       (error) => {
         assert.equal(error.outcome, "failed");
@@ -405,15 +750,29 @@ describe("vNext fresh-context provider runner", () => {
     assert.equal(fs.existsSync(directory), false);
   });
 
-  test("keeps termination unconfirmed when a signalled Codex launcher leaves a live writer", () => {
+  test("keeps termination unconfirmed when a surviving writer loses its stdout reader", async () => {
+    const writer = `
+      const fs = require("fs");
+      const timer = setInterval(() => {
+        if (!fs.existsSync("reader-gone")) return;
+        try {
+          fs.writeSync(1, "late event");
+        } catch (error) {
+          fs.writeFileSync("error-code", error.code);
+          fs.renameSync("error-code", "still-writing");
+          clearInterval(timer);
+        }
+      }, 20);
+      setTimeout(() => clearInterval(timer), 3000).unref();
+    `;
     const launcher = `
       const child = require("node:child_process").spawn(
-        process.execPath, ["-e", "setTimeout(() => {}, 2000)"], { stdio: "inherit" },
+        process.execPath, ["-e", ${JSON.stringify(writer)}], { stdio: "inherit" },
       );
       require("fs").writeFileSync("writer.pid", String(child.pid));
       process.kill(process.pid, "SIGKILL");
     `;
-    assert.throws(
+    await assert.rejects(
       () =>
         runProvider(
           {
@@ -425,11 +784,13 @@ describe("vNext fresh-context provider runner", () => {
           },
           {
             spawn: (command, args, options) =>
-              spawnSync(process.execPath, ["-e", launcher], options),
+              spawnChild(process.execPath, ["-e", launcher], options),
           },
         ),
       (error) => {
-        const pid = Number(fs.readFileSync(path.join(root, "writer.pid"), "utf8"));
+        const pid = Number(
+          fs.readFileSync(path.join(root, "writer.pid"), "utf8"),
+        );
         assert.ok(process.kill(pid, 0));
         assert.equal(error.outcome, "timed_out");
         assert.equal(error.code, "PROVIDER_TERMINATED");
@@ -438,6 +799,10 @@ describe("vNext fresh-context provider runner", () => {
         return true;
       },
     );
+    fs.writeFileSync(path.join(root, "reader-gone"), "");
+    const evidence = path.join(root, "still-writing");
+    for (let i = 0; i < 100 && !fs.existsSync(evidence); i++) await delay(20);
+    assert.match(fs.readFileSync(evidence, "utf8"), /^(EPIPE|ECONNRESET)$/);
   });
 
   test("distinguishes launch failures, capture overflow and errors after launch", () => {
