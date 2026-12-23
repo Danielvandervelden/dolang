@@ -3869,20 +3869,21 @@ function deliveryProofFiles(binding, state, snapshotTree) {
   const refresh = state.base_refreshes?.at(-1);
   if (state.mode !== "managed" || (refresh && current.length)) return current;
 
-  // Restored paths disappear from the current diff. After a refresh the
-  // whole-tree check only needs one delivered delta on the active baseline.
+  // Restored paths can come from any approved round, including one closed
+  // by start-feature. After a refresh, whole-tree proof needs only one
+  // nonempty approved delta on the active baseline.
   const files = new Set(current);
   const { history } = state.revision_epochs;
   const code = "DELIVERY_TASK_CONTENT_UNPROVEN";
   for (let i = history.length - 1; i >= 0; i--) {
     const epoch = history[i];
     if (refresh && epoch.number < refresh.epoch) break;
-    if (epoch.delivery.status !== "recorded") continue;
     const scope = epoch.reviews.latest_approved_scope;
+    if (!scope && epoch.delivery.status !== "recorded") continue;
     if (!scope || scope.epoch !== epoch.number) {
       throw new VNextWorkspaceError(
         code,
-        `Missing approved review scope for delivered round ${epoch.number}`,
+        `Missing or inconsistent approved review scope for round ${epoch.number}`,
       );
     }
     try {
@@ -3899,11 +3900,21 @@ function deliveryProofFiles(binding, state, snapshotTree) {
     } catch (error) {
       throw new VNextWorkspaceError(
         code,
-        `Cannot prove the approved snapshot for delivered round ${epoch.number}: ${error.message}`,
+        `Cannot prove the approved snapshot for round ${epoch.number}: ${error.message}`,
         error.details,
       );
     }
     if (refresh && files.size) break;
+  }
+  if (
+    !current.length &&
+    files.size &&
+    binding.current_head === binding.baseline_head
+  ) {
+    throw new VNextWorkspaceError(
+      code,
+      "The active base commit cannot prove a committed full revert",
+    );
   }
   return [...files];
 }

@@ -3786,6 +3786,39 @@ if (args[2] === "noisy" || (args[2] === "diff" && args[3] === "--binary")) {
     refreshHandoff(fixture);
   });
 
+  test("refuses the active base as a commit for a full revert after local-only delivery", () => {
+    const fixture = refreshFixture(
+      { "overlap.txt": upstreamEdit },
+      { "overlap.txt": edit },
+    );
+    refresh(fixture);
+    refreshApproval(fixture);
+    refreshHandoff(fixture);
+    deliverTask({ ...fixture, authorized: true, applicableActions: [] });
+
+    reopenManagedForCorrection({
+      ...fixture,
+      source: "user",
+      feedback: "Remove the local edit.",
+    });
+    captureRepairAnchor(fixture);
+    fs.writeFileSync(path.join(fixture.cwd, "overlap.txt"), upstreamEdit);
+    finishCorrection({ ...fixture, kind: "repair" });
+    refreshApproval(fixture);
+    refreshHandoff(fixture);
+    refreshKernel(
+      fixture,
+      "deliver",
+      {
+        authorized: true,
+        applicable_actions: ["commit"],
+        target: { branch, commit: fixture.base },
+      },
+      "DELIVERY_TASK_CONTENT_UNPROVEN",
+    );
+    assert.equal(readTask(fixture).state.delivery.receipt, null);
+  });
+
   test("refuses external delivery when an approved repair removes all refreshed task changes", () => {
     const fixture = refreshFixture(
       { "overlap.txt": upstreamEdit },
