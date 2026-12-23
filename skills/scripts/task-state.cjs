@@ -203,6 +203,14 @@ function currentEpoch(state) {
   return state.revision_epochs.current;
 }
 
+function isDeliveredReplan(state) {
+  return currentEpoch(state).opening_feedback?.kind === "replan";
+}
+
+function executionAnchorRef(taskId, epoch) {
+  return `refs/do/tasks/${taskId}/epochs/${epoch}/execution`;
+}
+
 class VNextTaskStateError extends Error {
   constructor(code, message, details = {}) {
     super(message);
@@ -985,8 +993,14 @@ function validateDelivery(delivery, status, epoch) {
   }
 }
 
-function validateRevisionRequest(request, mode, status) {
-  if (request === null) return;
+function validateRevisionRequest(
+  request,
+  mode,
+  status,
+  deliveredReplan = false,
+) {
+  const planning = ["scoped", "planned"].includes(status);
+  if (request === null && !(planning && deliveredReplan)) return;
   if (
     mode !== "managed" ||
     !request ||
@@ -1004,7 +1018,8 @@ function validateRevisionRequest(request, mode, status) {
     /[\r\n]/.test(request.feedback) ||
     typeof request.opened_at !== "string" ||
     !Number.isFinite(Date.parse(request.opened_at)) ||
-    ["scoped", "planned", "delivered"].includes(status)
+    status === "delivered" ||
+    (planning && (!deliveredReplan || request.from_status !== "delivered"))
   ) {
     throw new VNextTaskStateError(
       "INVALID_REVISION_REQUEST",
@@ -2119,11 +2134,11 @@ function validateBackendEvidence(evidence) {
   }
 }
 
-function validateRepairAnchor(anchor, identity = null) {
+function validateReviewAnchor(anchor, identity, kind = "repair") {
   if (!anchor || typeof anchor !== "object" || Array.isArray(anchor)) {
     throw new VNextTaskStateError(
       "INVALID_REVIEW_STATE",
-      "A repair anchor must be an object",
+      "A review anchor must be an object",
     );
   }
   const allowed = new Set([
@@ -2137,11 +2152,12 @@ function validateRepairAnchor(anchor, identity = null) {
   ]);
   if (
     Object.keys(anchor).some((key) => !allowed.has(key)) ||
-    anchor.kind !== "repair" ||
+    anchor.kind !== kind ||
     !Number.isSafeInteger(anchor.epoch) ||
     anchor.epoch < 1 ||
     !Number.isSafeInteger(anchor.ordinal) ||
     anchor.ordinal < 1 ||
+    (kind === "execution" && anchor.ordinal !== 1) ||
     typeof anchor.ref !== "string" ||
     !anchor.ref.startsWith("refs/do/tasks/") ||
     !["tree", "snapshot_commit"].every(
@@ -2153,20 +2169,23 @@ function validateRepairAnchor(anchor, identity = null) {
   ) {
     throw new VNextTaskStateError(
       "INVALID_REVIEW_STATE",
-      "A repair anchor must retain its exact ordinal, ref, tree, commit, and capture time",
+      "A review anchor must retain its exact ordinal, ref, tree, commit, and capture time",
     );
   }
   if (identity) {
-    const expected = repairArtifactIdentity(
-      identity.taskId,
-      identity.epoch,
-      identity.namespace,
-      anchor.ordinal,
-    );
-    if (anchor.epoch !== identity.epoch || anchor.ref !== expected.ref) {
+    const ref =
+      kind === "execution"
+        ? executionAnchorRef(identity.taskId, identity.epoch)
+        : repairArtifactIdentity(
+            identity.taskId,
+            identity.epoch,
+            identity.namespace,
+            anchor.ordinal,
+          ).ref;
+    if (anchor.epoch !== identity.epoch || anchor.ref !== ref) {
       throw new VNextTaskStateError(
         "INVALID_REVIEW_STATE",
-        "A repair anchor must belong to the exact revision epoch namespace",
+        "A review anchor must belong to the exact revision epoch namespace",
       );
     }
   }
@@ -2311,7 +2330,11 @@ function validateReviewScope(scope, identity = null) {
     scope.epoch < 1 ||
     !Number.isSafeInteger(scope.ordinal) ||
     scope.ordinal < 1 ||
-    !["task_baseline", "repair"].includes(scope.base_kind) ||
+    !["task_baseline", "repair", "execution"].includes(scope.base_kind) ||
+    (scope.base_kind === "execution" &&
+      (scope.ordinal !== 1 ||
+        scope.base_ref !== identity?.executionAnchor?.ref ||
+        scope.base_tree !== identity.executionAnchor.tree)) ||
     !["base_tree", "final_tree", "final_snapshot_commit"].every(
       (field) =>
         typeof scope[field] === "string" &&
@@ -2506,7 +2529,7 @@ function validateReviewAccountingV2(reviews, mode, status, identity = null) {
       );
     }
     if (correction.anchor !== undefined) {
-      validateRepairAnchor(correction.anchor, identity);
+      validateReviewAnchor(correction.anchor, identity);
       if (
         correction.kind !== "repair" ||
         correction.anchor.ordinal !== correction.ordinal
@@ -2519,7 +2542,7 @@ function validateReviewAccountingV2(reviews, mode, status, identity = null) {
     }
   }
   if (reviews.latest_repair_anchor !== null) {
-    validateRepairAnchor(reviews.latest_repair_anchor, identity);
+    validateReviewAnchor(reviews.latest_repair_anchor, identity);
     if (reviews.latest_repair_anchor.ordinal > reviews.repair.used) {
       throw new VNextTaskStateError(
         "INVALID_REVIEW_STATE",
@@ -2691,7 +2714,7 @@ function validateAttempts(attempts, mode, status, directReview = null) {
   }
 }
 
-function validateReviews(reviews, mode, status, identity = null) {
+function validateReviews(reviews, mode, status, identity) {
   if (!reviews || typeof reviews !== "object" || Array.isArray(reviews)) {
     throw new VNextTaskStateError(
       "INVALID_REVIEW_STATE",
@@ -2700,6 +2723,30 @@ function validateReviews(reviews, mode, status, identity = null) {
   }
   if (reviews.accounting_version === REVIEW_ACCOUNTING_VERSION) {
     validateReviewAccountingV2(reviews, mode, status, identity);
+    const replanned = identity.openingFeedback?.kind === "replan";
+    if (identity.openingFeedback && replanned !== (reviews.replan.used > 0)) {
+      throw new VNextTaskStateError(
+        "INVALID_REVISION_EPOCH_STATE",
+        "The delivered reopen route must match the epoch's replan usage",
+      );
+    }
+    if (identity.executionAnchor !== undefined) {
+      if (!replanned || ["scoped", "planned"].includes(status)) {
+        throw new VNextTaskStateError(
+          "INVALID_REVIEW_STATE",
+          "Only execution after a delivered replan may own an execution anchor",
+        );
+      }
+      validateReviewAnchor(identity.executionAnchor, identity, "execution");
+    } else if (
+      replanned &&
+      ["verifying", "ready", "handed_off", "delivered"].includes(status)
+    ) {
+      throw new VNextTaskStateError(
+        "EXECUTION_ANCHOR_REQUIRED",
+        "Claim execution after plan approval before advancing to code review",
+      );
+    }
     return;
   }
   throw new VNextTaskStateError(
@@ -2708,15 +2755,20 @@ function validateReviews(reviews, mode, status, identity = null) {
   );
 }
 
-function validateEpochOpeningFeedback(feedback) {
+function validateEpochOpeningFeedback(epoch, history) {
+  const feedback = epoch.opening_feedback;
   if (feedback === null) return;
   if (
     !feedback ||
     typeof feedback !== "object" ||
     Array.isArray(feedback) ||
     Object.keys(feedback).some(
-      (key) => !["source", "feedback", "opened_at"].includes(key),
+      (key) => !["source", "feedback", "opened_at", "kind"].includes(key),
     ) ||
+    (Object.hasOwn(feedback, "kind") &&
+      (feedback.kind !== "replan" ||
+        epoch.opening_feature !== undefined ||
+        history[epoch.number - 2]?.delivery?.status !== "recorded")) ||
     !["user", "pull_request"].includes(feedback.source) ||
     typeof feedback.feedback !== "string" ||
     !feedback.feedback.trim() ||
@@ -2760,6 +2812,7 @@ function validateRevisionEpochs(state) {
           "number",
           "artifact_namespace",
           "opening_feedback",
+          "execution_anchor",
           "opening_feature",
           "opened_at",
         ].includes(key),
@@ -2776,7 +2829,7 @@ function validateRevisionEpochs(state) {
       "revision_epochs must retain an immutable base snapshot, one current epoch, and ordered history",
     );
   }
-  validateEpochOpeningFeedback(epochs.current.opening_feedback);
+  validateEpochOpeningFeedback(epochs.current, epochs.history);
   validateFeatureOpening(epochs.current.opening_feature, epochs.current.number);
   if (
     epochs.current.number !== epochs.history.length + 1 ||
@@ -2808,6 +2861,7 @@ function validateRevisionEpochs(state) {
             "number",
             "artifact_namespace",
             "opening_feedback",
+            "execution_anchor",
             "opening_feature",
             "closed_status",
             "scope_artifacts",
@@ -2837,7 +2891,7 @@ function validateRevisionEpochs(state) {
       );
     }
     namespaces.add(entry.artifact_namespace);
-    validateEpochOpeningFeedback(entry.opening_feedback);
+    validateEpochOpeningFeedback(entry, epochs.history);
     validateFeatureOpening(entry.opening_feature, number);
     const closedStatus = entry.closed_status || "delivered";
     if (!["ready", "handed_off", "delivered"].includes(closedStatus)) {
@@ -2852,6 +2906,8 @@ function validateRevisionEpochs(state) {
       taskId: state.task_id,
       epoch: number,
       namespace: entry.artifact_namespace,
+      openingFeedback: entry.opening_feedback,
+      executionAnchor: entry.execution_anchor,
       baseLimits: epochs.base_limits,
     });
     validateRevisionRequest(entry.revision_request, state.mode, closedStatus);
@@ -2960,6 +3016,8 @@ function validateState(state, expectedTaskId) {
     taskId: state.task_id,
     epoch: epoch.number,
     namespace: epoch.artifact_namespace,
+    openingFeedback: epoch.opening_feedback,
+    executionAnchor: epoch.execution_anchor,
     baseLimits: state.revision_epochs.base_limits,
   });
   validateAttempts(
@@ -3010,7 +3068,12 @@ function validateState(state, expectedTaskId) {
   validateUat(state.uat, state.status);
   validateHandoff(state.handoff, state.status, state.uat);
   validateDelivery(state.delivery, state.status, epoch.number);
-  validateRevisionRequest(state.revision_request, state.mode, state.status);
+  validateRevisionRequest(
+    state.revision_request,
+    state.mode,
+    state.status,
+    isDeliveredReplan(state),
+  );
   validateAbandonment(state.abandonment, state.status);
   validateWorkspaceRecord(state.workspace);
   validateBaseRefreshState(state);
@@ -3538,7 +3601,15 @@ function readTask(options) {
 }
 
 function persistTaskState(task, state, options = {}) {
-  const lock = acquireTaskStateLock(task.directory, options.lockOptions);
+  return withTaskRevision(
+    task,
+    (current) => writeLockedTaskState(current, state),
+    options.lockOptions,
+  );
+}
+
+function withTaskRevision(task, write, lockOptions) {
+  const lock = acquireTaskStateLock(task.directory, lockOptions);
   try {
     const current = readTask({
       cwd: path.resolve(task.directory, "..", "..", ".."),
@@ -3555,7 +3626,7 @@ function persistTaskState(task, state, options = {}) {
         },
       );
     }
-    return writeLockedTaskState(current, state);
+    return write(current);
   } finally {
     lock.release();
   }
@@ -3674,15 +3745,18 @@ function validateBaseRefreshState(state) {
 // Relocation consumes historical locators that ordinary state reads leave opaque.
 function validateRefreshInvalidation(state, record) {
   const saved = record.invalidated;
+  const epochs = state.revision_epochs;
+  const epoch = epochs.history[record.epoch - 1] || epochs.current;
   const identity = {
     taskId: state.task_id,
     epoch: record.epoch,
+    executionAnchor: epoch.execution_anchor,
     namespace: record.epoch === 1 ? "legacy" : `epoch-${record.epoch}`,
   };
   if (saved.approved_scope !== null)
     validateReviewScope(saved.approved_scope, identity);
   if (saved.repair_anchor !== null)
-    validateRepairAnchor(saved.repair_anchor, identity);
+    validateReviewAnchor(saved.repair_anchor, identity);
   if (saved.verification !== null) {
     validateVerification({
       ...pendingVerification(),
@@ -3852,12 +3926,18 @@ function claimAttempt(options) {
     status: "active",
     started_at: now,
   };
-  const state = persistTaskState(task, {
+  const next = {
     ...task.state,
     attempts: { fence, active },
     backend_evidence: null,
     updated_at: now,
-  });
+  };
+  const state =
+    role === "execution" && isDeliveredReplan(task.state)
+      ? withTaskRevision(task, (current) =>
+          require("./workspace.cjs").writeExecutionClaim(current, next),
+        )
+      : persistTaskState(task, next);
   return { directory: task.directory, attempt: active, state };
 }
 
@@ -5560,6 +5640,20 @@ function startManagedFeature(options) {
 function reopenManagedForCorrection(options) {
   const task = readTask(options);
   assertNoActiveAttempt(task.state);
+  const replan = options.kind === "replan";
+  if (
+    options.kind !== undefined &&
+    (!replan ||
+      task.state.status !== "delivered" ||
+      task.state.evidence_attempts.active ||
+      task.state.cleanup ||
+      task.state.uat_server.cleanup_required)
+  ) {
+    throw new VNextTaskStateError(
+      "MANAGED_REOPEN_NOT_AVAILABLE",
+      "Only delivered Managed work without active evidence or cleanup can reopen with kind replan",
+    );
+  }
   if (
     task.state.mode !== "managed" ||
     !["ready", "handed_off", "delivered"].includes(task.state.status)
@@ -5572,7 +5666,10 @@ function reopenManagedForCorrection(options) {
   const fromStatus = task.state.status;
   const isFeedbackRevision = ["handed_off", "delivered"].includes(fromStatus);
   const source = options.source;
-  const failure = oneLine(options.feedback || options.failure, "feedback");
+  const failure = oneLine(
+    replan ? options.feedback : options.feedback || options.failure,
+    "feedback",
+  );
   if (isFeedbackRevision && !["user", "pull_request"].includes(source)) {
     throw new VNextTaskStateError(
       "REVISION_SOURCE_REQUIRED",
@@ -5592,6 +5689,9 @@ function reopenManagedForCorrection(options) {
       number: epoch.number,
       artifact_namespace: epoch.artifact_namespace,
       opening_feedback: epoch.opening_feedback,
+      ...(epoch.execution_anchor
+        ? { execution_anchor: epoch.execution_anchor }
+        : {}),
       ...(epoch.opening_feature
         ? { opening_feature: epoch.opening_feature }
         : {}),
@@ -5606,22 +5706,23 @@ function reopenManagedForCorrection(options) {
       delivery: JSON.parse(JSON.stringify(task.state.delivery)),
     };
     const baseLimits = task.state.revision_epochs.base_limits;
+    const kind = replan ? "replan" : "repair";
     const reviews = {
       accounting_version: REVIEW_ACCOUNTING_VERSION,
       ...Object.fromEntries(
         REVIEW_BUDGET_KEYS.map((key) => [
           key,
-          { limit: baseLimits[key], used: key === "repair" ? 1 : 0 },
+          { limit: baseLimits[key], used: key === kind ? 1 : 0 },
         ]),
       ),
       provider_retry: { ...task.state.reviews.provider_retry },
       provider_failures: [],
       pending_adjudication: null,
       minimum_adjudication: { plan: 1, code: 1 },
-      unresolved_plan_blockers: [],
-      unresolved_code_blockers: [failure],
+      unresolved_plan_blockers: replan ? [failure] : [],
+      unresolved_code_blockers: replan ? [] : [failure],
       correction: {
-        kind: "repair",
+        kind,
         ordinal: 1,
         source_review_ordinal: 0,
       },
@@ -5643,7 +5744,7 @@ function reopenManagedForCorrection(options) {
     };
     const next = {
       ...task.state,
-      status: "executing",
+      status: replan ? "scoped" : "executing",
       reviews,
       revision_epochs: {
         ...task.state.revision_epochs,
@@ -5654,6 +5755,7 @@ function reopenManagedForCorrection(options) {
             source,
             feedback: failure,
             opened_at: now,
+            ...(replan ? { kind } : {}),
           },
           opened_at: now,
         },
@@ -5944,9 +6046,7 @@ function transitionTask(options) {
           "Managed planning cannot advance while review, correction, or verified plan blockers remain",
         );
       }
-      require("./resume.cjs").requireCanonicalPlan(
-        path.join(task.directory, "plan.md"),
-      );
+      require("./resume.cjs").readTaskPlan(task);
     }
     if (
       expectedStatus === "executing" &&
@@ -6411,6 +6511,8 @@ module.exports = {
   cycleExhaustionBlocker,
   createTask,
   finishCorrection,
+  executionAnchorRef,
+  isDeliveredReplan,
   measureTaskArtifacts,
   measureTaskArtifactsInDirectory,
   needsBaseRefreshReview,

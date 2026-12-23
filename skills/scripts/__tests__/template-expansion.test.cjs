@@ -484,8 +484,18 @@ describe("canonical template expansion", () => {
       );
       assert.ok(
         reopenBinding.helperIndex <
-          reopenBinding.block.indexOf("do_task record-uat --id"),
+          reopenBinding.block.indexOf("do_task resume --id"),
       );
+      for (const rendered of [expandedTask, expandTemplate(resume, platform)]) {
+        const request = [...rendered.matchAll(/```json\n([\s\S]*?)```/g)]
+          .map((match) => match[1])
+          .find((json) => json.includes('"kind":"replan"'));
+        const { source, kind, feedback, ...extra } = JSON.parse(request);
+        assert.ok(["user", "pull_request"].includes(source));
+        assert.equal(kind, "replan");
+        assert.ok(feedback.trim());
+        assert.deepEqual(extra, {});
+      }
       const lifecycle = [task, project, resume]
         .map((template) => expandTemplate(template, platform))
         .join("\n");

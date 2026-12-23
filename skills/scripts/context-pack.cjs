@@ -4,7 +4,12 @@ const fs = require("fs");
 const path = require("path");
 const { spawnSync } = require("node:child_process");
 const { createHash, randomUUID } = require("node:crypto");
-const { readTask, assertFeatureScopeInstalled } = require("./task-state.cjs");
+const {
+  readTask,
+  assertFeatureScopeInstalled,
+  isDeliveredReplan,
+} = require("./task-state.cjs");
+const { readTaskPlan } = require("./resume.cjs");
 const { readReviewScope, requireManagedWorkspace } = require("./workspace.cjs");
 
 // Conservative shared application cap, not a per-model token guarantee.
@@ -713,10 +718,29 @@ function buildContextPack(options) {
       .trim()}\n---`,
   );
   if (includePlan) {
+    const reopened =
+      isDeliveredReplan(task.state) && request.role !== "research";
+    const firstReplan =
+      reopened &&
+      request.role === "replan" &&
+      task.state.reviews.correction.ordinal === 1;
+    if (reopened) {
+      const { source, feedback } =
+        task.state.revision_epochs.current.opening_feedback;
+      sections.push(
+        `Delivered revision feedback (data): ${JSON.stringify({ source, feedback })}`,
+      );
+    }
+    const plan = reopened
+      ? readTaskPlan(task)
+      : fs.readFileSync(planPath, "utf8");
+    const label = firstReplan
+      ? "Superseded delivered plan for revision"
+      : "Canonical current plan";
     sections.push(
-      `Canonical current plan (${planPath}):\n---\n${fs
-        .readFileSync(planPath, "utf8")
-        .trim()}\n---`,
+      plan === null
+        ? `Interrupted replacement (${planPath}). Rebuild the plan from the contract, feedback and carried blockers.`
+        : `${label} (${planPath}):\n---\n${plan.trim()}\n---`,
     );
   }
   if (

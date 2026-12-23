@@ -200,8 +200,7 @@ and obtain a user decision about the underlying correction. The kernel cannot
 clear that blocker with `restart-verification`. Never invent a diff or an
 approval. A stored provider failure never advances logical review or clears
 carried blockers. `resume_consumed_replan` or
-`resume_consumed_repair` continues the already-spent correction. A Managed
-reopen or failed UAT follows the same repair-plus-fresh-code-review contract.
+`resume_consumed_repair` continues the already-spent correction.
 
 Follow the recorded state after `record-review-result` or cold resume. Never
 resubmit a recorded failure. An unrecoverable Managed code review (such as a
@@ -233,12 +232,32 @@ increase. An active attempt keeps its exact owner and prevents replacement.
 If a delivered task was cleaned, `reopen-managed` first validates and restores
 the exact archived branch/path/commit and then opens the next epoch; never adopt
 an alternate worktree.
+
 Concrete user or pull-request feedback on delivered work opens the next
-revision epoch with fresh four-part logical limits and atomically consumes
-epoch-local repair 1. The original task snapshot supplies those limits.
-The completed epoch's counters, review identities,
-verification, and receipt remain immutable history. A handed-off correction and
-failed UAT stay in their current epoch and current limits. Provider failures
+revision epoch. The coordinator chooses the route at `reopen-managed`.
+Omit `kind` for a localized fix within the approved approach to consume
+repair 1 and require code review 1.
+Only for a change to the delivered approach or design, use the task skill's
+reopen command with a request like this one.
+
+```json
+{"source":"pull_request","kind":"replan","feedback":"Keep the original file and store changes separately."}
+```
+
+Resume from the returned `task_root`. With `kind: "replan"`, replan 1 is
+already consumed. Resolve any active attempt first. At
+`resume_consumed_replan`, use the same ordinal
+even after an interrupted plan replacement. The fenced writer replaces or
+rebuilds the superseded plan. Complete that exact successful attempt and run
+`finish-correction --kind replan` before fresh plan review. Resolve blockers,
+follow `finalize_planning` and obtain explicit user approval at `await_approval`
+before execution. Require code review 1, verification, UAT, handoff and
+separately authorized delivery. Never switch an active repair to this route.
+
+Both delivered routes restore the four logical limits from the task snapshot.
+The completed epoch's counters, review identities, verification, and receipt
+remain immutable history. Ready or handed-off corrections and failed UAT stay
+in their current epoch and current limits. Provider failures
 stay separate as same-ordinal `provider_retry` accounting, and a prior receipt
 cannot authorize the revised result.
 

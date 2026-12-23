@@ -13,6 +13,7 @@ const {
   recordUat,
 } = require("../completion.cjs");
 const { deriveTaskResume, discover } = require("../resume.cjs");
+const { buildContextPack } = require("../context-pack.cjs");
 const { addItem, claimItem, completeItem } = require("../backlog.cjs");
 const { PROJECT_STATE_SCHEMA, readProject } = require("../project-state.cjs");
 const {
@@ -25,7 +26,9 @@ const {
   beginCorrection,
   abandonTask,
   acquireTaskStateLock,
+  cancelAttempt,
   claimAttempt,
+  completeAttempt,
   consumeReview,
   createTask,
   finishCorrection,
@@ -2527,7 +2530,7 @@ if (args[2] === "noisy" || (args[2] === "diff" && args[3] === "--binary")) {
     return { cwd, taskId, directory };
   }
 
-  function deliveredTask(taskId) {
+  function deliveredTask(taskId, { localOnly = false } = {}) {
     const fixture = movedTask(taskId);
     advanceToVerification(taskId, fixture.cwd);
     fs.writeFileSync(path.join(fixture.cwd, "dirty.txt"), "reviewed\n");
@@ -2543,6 +2546,10 @@ if (args[2] === "noisy" || (args[2] === "diff" && args[3] === "--binary")) {
       evidence: "Automated.",
     });
     authorizeHandoff({ ...fixture, authorized: true, summary: "Ready." });
+    if (localOnly) {
+      deliverTask({ ...fixture, authorized: true, applicableActions: [] });
+      return fixture;
+    }
     git("-C", fixture.cwd, "commit", "-am", "test: record fixture");
     deliverTask({
       ...fixture,
@@ -2560,6 +2567,219 @@ if (args[2] === "noisy" || (args[2] === "diff" && args[3] === "--binary")) {
     deliveredTask(taskId);
     return cleanupTaskWorktree({ cwd: root, taskId });
   }
+
+  test("replans delivered work before execution and reviews the entire epoch across retries", () => {
+    const taskId = "revise-delivery";
+    const fixture = deliveredTask(taskId, { localOnly: true });
+    const { cwd, directory } = fixture;
+    remoteRoot = `${root}-other`;
+    fs.mkdirSync(remoteRoot);
+    fs.writeFileSync(path.join(remoteRoot, "notes.md"), "Source guidance.\n");
+    const plan = path.join(directory, "plan.md");
+    const before = readTask(fixture).state;
+    const request = {
+      source: "pull_request",
+      kind: "replan",
+      feedback: "Keep the original file and store changes separately.",
+    };
+    const reopened = refreshKernel(fixture, "reopen-managed", request);
+    assert.equal(reopened.task_root, cwd);
+    assert.equal(reopened.state.status, "scoped");
+    const opening = reopened.state.revision_epochs.current.opening_feedback;
+    assert.equal(opening.kind, "replan");
+    const { reviews } = reopened.state;
+    for (const [key, limit] of Object.entries(
+      before.revision_epochs.base_limits,
+    )) {
+      assert.deepEqual(reviews[key], { limit, used: key === "replan" ? 1 : 0 });
+    }
+    assert.deepEqual(reviews.provider_retry, before.reviews.provider_retry);
+    assert.deepEqual(reviews.unresolved_plan_blockers, [request.feedback]);
+    assert.deepEqual(reviews.unresolved_code_blockers, []);
+    assert.deepEqual(reviews.correction, {
+      kind: "replan",
+      ordinal: 1,
+      source_review_ordinal: 0,
+    });
+    function resume(action, ordinal) {
+      const { directive } = deriveTaskResume(fixture);
+      assert.equal(directive.action, action);
+      if (ordinal) assert.equal(directive.ordinal, ordinal);
+    }
+    function claim(role, ordinal) {
+      const { attempt } = claimAttempt({
+        ...fixture,
+        role,
+        provider: ordinal ? "claude" : "codex",
+        access: ordinal ? "read" : "write",
+      });
+      const brief = buildContextPack({
+        cwd,
+        request: {
+          task_id: taskId,
+          role,
+          ordinal,
+          attempt_id: attempt.id,
+          attempt_fence: attempt.fence,
+        },
+      });
+      return { attemptId: attempt.id, fence: attempt.fence, brief };
+    }
+    function interrupt(writer) {
+      cancelAttempt({
+        ...fixture,
+        ...writer,
+        confirmedStopped: true,
+        reason: "Writer stopped.",
+      });
+    }
+    const transition = (expectedStatus, nextStatus) =>
+      transitionTask({ ...fixture, expectedStatus, nextStatus });
+    resume("resume_consumed_replan", 1);
+    assert.throws(() => claim("execution"), { code: "ATTEMPT_ROLE_CONFLICT" });
+    assert.throws(() => consumeReview({ ...fixture, kind: "plan" }), {
+      code: "CORRECTION_IN_PROGRESS",
+    });
+    const first = claim("replan");
+    assert.match(first.brief, /Superseded delivered plan/);
+    assert.ok(first.brief.includes(request.feedback));
+    fs.unlinkSync(plan);
+    resume("resume_active_attempt");
+    interrupt(first);
+    resume("resume_consumed_replan", 1);
+    fs.writeFileSync(plan, "# Plan\n\nCurrent plan pending.\n");
+    resume("resume_consumed_replan", 1);
+    const retry = claim("replan");
+    assert.ok(retry.brief.includes(request.feedback));
+    assert.doesNotMatch(retry.brief, /Current plan pending/);
+    const replacement = "# Plan\n\nWrite changes to a separate file.\n";
+    fs.writeFileSync(plan, replacement);
+    completeAttempt({ ...fixture, ...retry });
+    resume("resume_consumed_replan", 1);
+    finishCorrection({ ...fixture, kind: "replan" });
+    fs.writeFileSync(plan, "# Plan\n");
+    assert.throws(() => deriveTaskResume(fixture), {
+      code: "INVALID_TASK_ARTIFACT",
+    });
+    fs.writeFileSync(plan, replacement);
+    resume("invoke_review", 1);
+    assert.throws(() => transition("scoped", "planned"), {
+      code: "PLAN_REVIEW_REQUIRED",
+    });
+    function approve(kind) {
+      consumeReview({ ...fixture, kind });
+      resume("invoke_consumed_review", 1);
+      if (kind === "code") captureReviewScope(fixture);
+      const reviewer = claim(`${kind}_review`, 1);
+      recordReviewProviderResult({
+        ...fixture,
+        ...reviewer,
+        kind,
+        ordinal: 1,
+        response: JSON.stringify({
+          verdict: kind === "plan" ? "pass" : "approved",
+          findings: [],
+        }),
+      });
+      resume("adjudicate_review", 1);
+      recordReviewAdjudication({
+        ...fixture,
+        kind,
+        ordinal: 1,
+        inputScope: "Revised plan",
+        blockers: [],
+      });
+      return reviewer.brief;
+    }
+    const planBrief = approve("plan");
+    assert.ok(planBrief.includes(request.feedback));
+    assert.ok(planBrief.includes(replacement.trim()));
+    assert.doesNotMatch(planBrief, /Move safely/);
+    resume("finalize_planning");
+    transition("scoped", "planned");
+    resume("await_approval");
+    assert.throws(() => claim("execution"), { code: "ATTEMPT_ROLE_CONFLICT" });
+    transition("planned", "executing");
+    resume("resume_execution");
+    const unmarked = readTask(fixture).state;
+    delete unmarked.revision_epochs.current.opening_feedback.kind;
+    assert.throws(() => validateState(unmarked, taskId), {
+      code: "INVALID_REVISION_EPOCH_STATE",
+    });
+    const writer = claim("execution");
+    assert.ok(writer.brief.includes(request.feedback));
+    assert.ok(writer.brief.includes(replacement.trim()));
+    assert.doesNotMatch(writer.brief, /Move safely/);
+    fs.writeFileSync(path.join(cwd, "dirty.txt"), "committed\n");
+    interrupt(writer);
+    resume("resume_execution");
+    completeAttempt({ ...fixture, ...claim("execution") });
+    transition("executing", "verifying");
+    resume("invoke_review", 1);
+    beginRefreshRepair(fixture, "Add the missing separate file.");
+    fs.writeFileSync(path.join(cwd, "overlap.txt"), "separate\n");
+    finishCorrection({ ...fixture, kind: "repair" });
+    const codeBrief = approve("code");
+    assert.match(codeBrief, /-reviewed\n\+committed/);
+    assert.match(codeBrief, /\+separate/);
+    resume("begin_verification");
+    refreshHandoff(fixture);
+    resume("await_delivery_authority");
+    const { state } = refreshKernel(fixture, "deliver", {
+      authorized: true,
+      applicable_actions: [],
+    });
+    assert.equal(state.delivery.receipt.epoch, 2);
+    assert.equal(state.reviews.replan.used, 1);
+    assert.equal(state.reviews.plan_review.used, 1);
+    assert.equal(state.reviews.code_review.used, 1);
+    assert.equal(state.reviews.repair.used, 1);
+    const closed = state.revision_epochs.history[0];
+    for (const key of [
+      "reviews",
+      "verification",
+      "uat",
+      "handoff",
+      "delivery",
+    ]) {
+      assert.deepEqual(closed[key], before[key]);
+    }
+    const again = refreshKernel(fixture, "reopen-managed", {
+      source: "user",
+      feedback: "Correct the separate file.",
+    });
+    const { current, history } = again.state.revision_epochs;
+    assert.deepEqual(history[1].opening_feedback, opening);
+    assert.equal(Object.hasOwn(current.opening_feedback, "kind"), false);
+    assert.deepEqual(
+      again.state.revision_epochs.history[1].execution_anchor,
+      state.revision_epochs.current.execution_anchor,
+    );
+    resume("resume_consumed_repair", 1);
+  });
+
+  test("restores a delivered archive into the consumed replan only for a valid choice", () => {
+    const taskId = "restore-design";
+    const { state } = deliveredArchive(taskId);
+    const fixture = { cwd: root, taskId };
+    const feedback = { source: "user", feedback: "Change the storage design." };
+    refreshKernel(
+      fixture,
+      "reopen-managed",
+      { ...feedback, kind: "repair" },
+      "VNEXT_ERROR",
+    );
+    assert.equal(fs.existsSync(state.workspace.path), false);
+    const result = refreshKernel(fixture, "reopen-managed", {
+      ...feedback,
+      kind: "replan",
+    });
+    assert.equal(result.restored, true);
+    assert.equal(result.task_root, state.workspace.path);
+    const { directive } = refreshKernel(fixture, "resume");
+    assert.equal(directive.action, "resume_consumed_replan");
+    assert.equal(directive.ordinal, 1);
+  });
 
   function abandonedArchive(taskId) {
     const { task_root: cwd } = createDirectWorktree(taskId);

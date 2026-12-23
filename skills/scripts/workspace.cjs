@@ -16,6 +16,7 @@ const {
   acquireTaskStateLock,
   assertFeatureScopeInstalled,
   baseRefreshRef,
+  executionAnchorRef,
   needsBaseRefreshReview,
   persistTaskState,
   readTask,
@@ -904,7 +905,9 @@ function verifyRelocationRefs(state, lookup) {
       value.final_tree,
     );
     let base = binding.baseline_ref;
-    if (value.base_kind === "repair") {
+    if (value.base_kind === "execution") {
+      base = epoch.execution_anchor.ref;
+    } else if (value.base_kind === "repair") {
       const ordinal = Number(path.basename(value.base_ref));
       base = repairArtifactIdentity(
         id,
@@ -928,6 +931,15 @@ function verifyRelocationRefs(state, lookup) {
   let binding = initial;
   for (const epoch of [...epochs.history, epochs.current]) {
     const reviews = epoch.reviews || state.reviews;
+    const execution = epoch.execution_anchor;
+    if (execution) {
+      snapshot(
+        execution.ref,
+        executionAnchorRef(id, epoch.number),
+        execution.snapshot_commit,
+        execution.tree,
+      );
+    }
     for (const refresh of refreshes.filter(
       (item) => item.epoch === epoch.number,
     )) {
@@ -3990,7 +4002,9 @@ function captureReviewScope(options) {
     (!approved || approved.ordinal <= refresh.code_review_used);
   const anchor = requiresCumulativeReview
     ? null
-    : task.state.reviews.latest_repair_anchor;
+    : pending.ordinal === 1 && epoch.execution_anchor
+      ? epoch.execution_anchor
+      : task.state.reviews.latest_repair_anchor;
   const base = anchor || {
     ref: task.state.workspace.baseline_ref,
     tree: task.state.workspace.baseline_tree,
@@ -4197,7 +4211,9 @@ function readReviewScope(options) {
       scope.base_ref,
       scope.base_kind === "task_baseline"
         ? task.state.workspace.baseline_snapshot_commit
-        : task.state.reviews.latest_repair_anchor?.snapshot_commit,
+        : scope.base_kind === "execution"
+          ? epoch.execution_anchor.snapshot_commit
+          : task.state.reviews.latest_repair_anchor?.snapshot_commit,
     ],
     [scope.final_ref, scope.final_snapshot_commit],
   ]) {
@@ -4222,6 +4238,73 @@ function readReviewScope(options) {
     );
   }
   return { scope, patch, changed_files: files };
+}
+
+// Called under the task revision lock so a retry cannot adopt a ref while
+// another claim is rolling it back. Publish ownership and the base together.
+function writeExecutionClaim(task, next) {
+  const { task_id: taskId, workspace, revision_epochs } = task.state;
+  const binding = verifyBoundWorkspace(
+    path.resolve(task.directory, "..", "..", ".."),
+    workspace,
+  );
+  const epoch = revision_epochs.current;
+  const ref = executionAnchorRef(taskId, epoch.number);
+  const saved = epoch.execution_anchor;
+  if (saved) {
+    verifySnapshotTree(
+      binding,
+      { ref: saved.ref, commit: saved.snapshot_commit, tree: saved.tree },
+      ref,
+      "EXECUTION_ANCHOR_CHANGED",
+      "execution anchor",
+    );
+    return writeLockedTaskState(task, next);
+  }
+  const tree = snapshotVisibleTree(binding.path, taskId);
+  // A crash between ref creation and state publication must reproduce the
+  // same commit only for this epoch, HEAD and still-unmodified visible tree.
+  const commit = createSnapshotCommit(
+    binding.path,
+    tree,
+    binding.current_head,
+    `do-lang execution base for ${taskId} epoch ${epoch.number}`,
+    {
+      env: {
+        GIT_AUTHOR_DATE: epoch.opened_at,
+        GIT_COMMITTER_DATE: epoch.opened_at,
+      },
+    },
+  );
+  const existing = exactRefTarget(binding.path, ref);
+  if (existing !== null && existing !== commit) {
+    throw new VNextWorkspaceError(
+      "EXECUTION_ANCHOR_CHANGED",
+      "The interrupted execution claim no longer matches its Git snapshot",
+    );
+  }
+  const anchor = {
+    kind: "execution",
+    epoch: epoch.number,
+    ordinal: 1,
+    ref,
+    tree,
+    snapshot_commit: commit,
+    captured_at: next.updated_at,
+  };
+  if (existing === null) createPrivateRef(binding.path, ref, commit);
+  try {
+    return writeLockedTaskState(task, {
+      ...next,
+      revision_epochs: {
+        ...revision_epochs,
+        current: { ...epoch, execution_anchor: anchor },
+      },
+    });
+  } catch (error) {
+    if (existing === null) deletePrivateRefIfExact(binding.path, ref, commit);
+    throw error;
+  }
 }
 
 function captureRepairAnchor(options) {
@@ -4813,6 +4896,7 @@ module.exports = {
   assertSafeGitState,
   assertUniqueRegistration,
   captureRepairAnchor,
+  writeExecutionClaim,
   captureReviewScope,
   captureWorkspaceBaseline,
   createSnapshotCommit,
