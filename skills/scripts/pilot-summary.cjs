@@ -19,7 +19,6 @@ function aggregateReviewUsage(state) {
     ]),
   );
   for (const epoch of state.revision_epochs.history) {
-    if (epoch.kind !== "closed") continue;
     for (const key of Object.keys(totals)) {
       totals[key] += epoch.reviews[key].used;
     }
@@ -27,8 +26,8 @@ function aggregateReviewUsage(state) {
   return totals;
 }
 
-function increment(record, key, amount = 1) {
-  record[key] = (record[key] || 0) + amount;
+function increment(record, key) {
+  record[key] = (record[key] || 0) + 1;
 }
 
 function recordedElapsed(state) {
@@ -157,4 +156,4 @@ function summarizePilot(options = {}) {
   return summary;
 }
 
-module.exports = { recordedElapsed, summarizePilot };
+module.exports = { summarizePilot };

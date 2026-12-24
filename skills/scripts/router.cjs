@@ -60,7 +60,7 @@ function decideMode(facts) {
   }
   if (
     facts.user_requested_mode !== undefined &&
-    !["direct", "managed"].includes(facts.user_requested_mode)
+    facts.user_requested_mode !== "direct"
   ) {
     throw new VNextRoutingError(
       "INVALID_REQUESTED_MODE",
@@ -94,9 +94,4 @@ function decideMode(facts) {
   };
 }
 
-module.exports = {
-  CONTRACT_ACTIONS,
-  MANAGED_IMPACTS,
-  VNextRoutingError,
-  decideMode,
-};
+module.exports = { decideMode };

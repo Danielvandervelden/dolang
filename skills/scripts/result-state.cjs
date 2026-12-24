@@ -265,9 +265,7 @@ function updateResult(directory, state) {
 }
 
 module.exports = {
-  VNextResultError,
   isResultSummaryComplete,
   renderCompletionResult,
-  replaceSection,
   updateResult,
 };

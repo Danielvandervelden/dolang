@@ -37,18 +37,6 @@ const MODULES = [
 const SKILLS = ["backlog.md", "continue.md", "do.md", "project.md", "task.md"];
 const AGENTS = ["code-reviewer", "executioner", "plan-reviewer", "planner"];
 const WRAPPERS = ["do", "do-backlog", "do-continue", "do-project", "do-task"];
-const DEPENDENCIES = [
-  "gray-matter",
-  "js-yaml",
-  "argparse",
-  "sprintf-js",
-  "esprima",
-  "kind-of",
-  "section-matter",
-  "extend-shallow",
-  "is-extendable",
-  "strip-bom-string",
-];
 
 function temporaryRoot(t, prefix = "do-installer-test-") {
   const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), prefix)));

@@ -2,7 +2,6 @@
 
 const crypto = require("crypto");
 const fs = require("fs");
-const path = require("path");
 const { spawnSync } = require("node:child_process");
 const {
   CONTRACT_EVIDENCE_SCHEMA,
@@ -51,30 +50,29 @@ function readFileSource(source) {
   };
 }
 
-function run(command, args, options = {}) {
-  const result = (options.spawn || spawnSync)(command, args, {
+function run(command, args, options) {
+  const result = spawnSync(command, args, {
     cwd: options.cwd,
     encoding: "utf8",
     env: options.env || process.env,
     input: "",
     maxBuffer: 16 * 1024 * 1024,
-    timeout: options.timeout || 30_000,
+    timeout: 30_000,
   });
   if (result.error || result.status !== 0) {
-    fail(options.code || "CONTRACT_SOURCE_UNPROVEN", options.message || "Contract source verification failed", {
+    fail(options.code, options.message || "Contract source verification failed", {
       cause: String(result.error?.message || result.stderr || result.stdout || "command failed").trim(),
     });
   }
   return result.stdout;
 }
 
-function queryOpenPrs(source, options) {
+function queryOpenPrs(source) {
   const output = run(
     "gh",
     ["api", "--paginate", "--slurp", "repos/{owner}/{repo}/pulls?state=open&per_page=100"],
     {
       cwd: source.repository,
-      spawn: options.spawnGh,
       code: "CONTRACT_OPEN_PRS_UNPROVEN",
       message: "The complete current open-PR list could not be proved",
       env: { ...process.env, GH_PAGER: "", GH_PROMPT_DISABLED: "1", NO_COLOR: "", PAGER: "" },
@@ -109,7 +107,7 @@ function queryOpenPrs(source, options) {
   });
 }
 
-function readGitSource(source, options = {}) {
+function readGitSource(source) {
   const ref = `refs/remotes/${source.remote}/${source.main_branch}`;
   run(
     "git",
@@ -125,7 +123,6 @@ function readGitSource(source, options = {}) {
       `+refs/heads/${source.main_branch}:${ref}`,
     ],
     {
-      spawn: options.spawnGit,
       code: "CONTRACT_REMOTE_MAIN_UNPROVEN",
       message: "The authoritative remote main could not be fetched",
       env: {
@@ -139,23 +136,22 @@ function readGitSource(source, options = {}) {
     },
   );
   const commit = run("git", ["-C", source.repository, "rev-parse", "--verify", `${ref}^{commit}`], {
-    spawn: options.spawnGit,
     code: "CONTRACT_REMOTE_MAIN_UNPROVEN",
   }).trim();
   if (!/^[0-9a-f]{40,64}$/.test(commit)) {
     fail("CONTRACT_REMOTE_MAIN_UNPROVEN", "The fetched remote main did not resolve to a full commit id");
   }
-  const openPrs = queryOpenPrs(source, options);
+  const openPrs = queryOpenPrs(source);
   return {
     identity: { repository: source.repository, main_ref: ref, main_commit: commit, open_prs: openPrs },
     facts: { main_commit: commit, open_pull_requests: openPrs },
   };
 }
 
-function observeSource(source, options = {}) {
+function observeSource(source) {
   return source.protocol === "file-sha256-v1"
     ? readFileSource(source)
-    : readGitSource(source, options);
+    : readGitSource(source);
 }
 
 function beginContractEvidence(options) {
@@ -202,7 +198,7 @@ function recordContractEvidence(options) {
   if (source.id !== producer.source_id || source.protocol !== producer.protocol) {
     fail("CONTRACT_EVIDENCE_SOURCE_MISMATCH", "The active producer no longer matches its task source");
   }
-  const observed = observeSource(source, options);
+  const observed = observeSource(source);
   const now = (options.now || (() => new Date().toISOString()))();
   const receipt = {
     schema: CONTRACT_EVIDENCE_SCHEMA,
@@ -259,7 +255,7 @@ function consumeContractEvidence(options) {
       role: active.role,
     };
   }
-  const observed = observeSource(source, options);
+  const observed = observeSource(source);
   if (JSON.stringify(observed.identity) !== JSON.stringify(receipt.identity)) {
     fail("CONTRACT_EVIDENCE_STALE", "The authoritative source or volatile open-PR evidence changed; mint a new receipt");
   }
@@ -284,6 +280,5 @@ function consumeContractEvidence(options) {
 module.exports = {
   beginContractEvidence,
   consumeContractEvidence,
-  observeSource,
   recordContractEvidence,
 };

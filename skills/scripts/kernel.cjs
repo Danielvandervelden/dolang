@@ -338,9 +338,8 @@ function usage() {
     "  Plan changes refuse every status except planned. Resume derives begin_correction_or_block, then resume_consumed_replan and invoke_review through the existing cycle.",
     "  Only persisted cycle_exhaustion allows an explicitly authorized matching raise-review-limit; never reset counters or edit state manually.",
     "",
-    "reopen-managed request JSON fields:",
-    "  start-feature is a separate operation for ready/handed-off Managed work, even at exhausted logical limits.",
     "start-feature request JSON fields (all required, no extra fields):",
+    "  start-feature is a separate operation for ready/handed-off Managed work, even at exhausted logical limits.",
     "  authorized: true; request: verbatim user request; classification: distinct_feature; outside_prior_acceptance: true.",
     "  distinction: coordinator explanation of added behavior outside the inspected prior acceptance (never a prior-scope repair).",
     "  prior_epoch: inspected epoch number; prior_revision: inspected state revision; prior_contract_sha256: SHA-256 of exact prior task.md bytes.",
@@ -348,7 +347,8 @@ function usage() {
     "  Preserves exact prior documents/evidence and nondelivered status; resets logical use to zero and enters scoped planning in the same bound worktree.",
     "  Refuses repairs/missing attestation, stale binding, active roles/evidence, pending review/correction, retained blockers, failed UAT or outstanding cleanup.",
     "  No delivery authority is inherited. Pending scope installation blocks roles/transitions; retry the exact persisted request shown by resume to finish the same epoch. Intervening document edits refuse replacement.",
-    "reopen-managed correction fields:",
+    "",
+    "reopen-managed request JSON fields:",
     "  source (user|pull_request), feedback (one concise verified reason, up to 500 characters), optional kind (replan only).",
     "  Delivered Managed work archives its immutable delivery epoch and opens the next epoch with fresh snapshotted logical limits.",
     "  For a localized fix within the approved approach, omit kind to consume repair 1 and require code review 1.",
@@ -1582,5 +1582,3 @@ if (require.main === module) {
       process.exitCode = 1;
     });
 }
-
-module.exports = { parseArguments, resolveStdinArguments, run, usage };

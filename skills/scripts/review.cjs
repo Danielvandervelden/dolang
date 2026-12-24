@@ -337,12 +337,6 @@ function parseReviewProviderResponse(kind, response) {
       "Reviewer response must contain exactly one valid JSON object after optional leading prose and no trailing content",
     );
   }
-  if (!value || typeof value !== "object" || Array.isArray(value)) {
-    throw new VNextReviewError(
-      "INVALID_REVIEW_OUTPUT",
-      "Reviewer response must be a JSON object",
-    );
-  }
   const rootFields = Object.keys(value);
   if (
     rootFields.length !== 2 ||
@@ -407,11 +401,6 @@ function parseReviewProviderResponse(kind, response) {
 }
 
 module.exports = {
-  BLOCKING_KINDS,
-  COMMON_FINDING_FIELDS,
-  FAILURE_KINDS,
-  REQUIRED_EVIDENCE_FIELDS,
-  VNextReviewError,
   classifyReviewFindings,
   parseReviewProviderResponse,
   reviewOutputSchema,

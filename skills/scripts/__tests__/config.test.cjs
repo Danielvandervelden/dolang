@@ -77,20 +77,34 @@ describe("vNext configuration", () => {
       overrides: { admin_feedback: "invalid" },
     });
     assert.equal(Object.hasOwn(workflow.config, "admin_feedback"), false);
-    assert.equal(workflow.config.workflow.default_mode, "managed");
+    assert.equal(workflow.config.providers.codex.enabled, true);
+  });
+
+  test("loads an existing workflow.default_mode setting", () => {
+    writeJson(path.join(project, ".do/config.json"), {
+      workflow: { default_mode: "direct" },
+    });
+    assert.doesNotThrow(() => loadConfig({ cwd: project, homeDir: home }));
+  });
+
+  const context = (document) => ({
+    database_index: null,
+    project_document: document,
+    documents: [],
+    backend_verification: null,
   });
 
   test("resolves built-in, user, project, and command layers in order", () => {
     writeJson(path.join(home, ".do", "config.json"), {
       providers: { codex: { enabled: false } },
       models: { planning: { provider: "claude", model: "global-plan" } },
-      workflow: { default_mode: "direct", global_only: true },
+      project_context: { ...context("global.md"), contract_sources: [] },
       review_limits: { plan_review: 4 },
     });
     writeJson(path.join(project, ".do", "config.json"), {
       providers: { codex: { enabled: true } },
       models: { execution: { provider: "codex", model: "project-exec" } },
-      workflow: { default_mode: "managed" },
+      project_context: context("project.md"),
       review_limits: { repair: 5 },
     });
 
@@ -112,7 +126,7 @@ describe("vNext configuration", () => {
       provider: "codex",
       model: "project-exec",
     });
-    assert.deepEqual(result.config.workflow, { default_mode: "managed" });
+    assert.deepEqual(result.config.project_context, context("project.md"));
     assert.deepEqual(result.config.review_limits, {
       plan_review: 4,
       replan: 3,
@@ -149,12 +163,6 @@ describe("vNext configuration", () => {
   });
 
   test("composes init fields at project precedence with omission, deletion and overrides", () => {
-    const context = (document) => ({
-      database_index: null,
-      project_document: document,
-      documents: [],
-      backend_verification: null,
-    });
     const consumer = (workspace) => ({
       workspace,
       command: ["node", "--version"],

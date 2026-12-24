@@ -296,7 +296,7 @@ function explicitMergePaths(root, paths, options, cached = false) {
 }
 
 function snapshotMergePaths(root, snapshots, paths, options) {
-  return withPrivateIndex(root, (env) => {
+  return withPrivateIndex((env) => {
     const indexOptions = { ...options, env: { ...options.env, ...env } };
     return snapshots.flatMap((snapshot) => {
       runGit(root, ["read-tree", snapshot], indexOptions);
@@ -599,7 +599,7 @@ function preflightCollision(root, taskId, oldTree, newTree) {
 }
 
 function checkoutTransition(root, before, after, dryRun) {
-  withPrivateIndex(root, (env) => {
+  withPrivateIndex((env) => {
     const options = { ...LIVE_READ, env: { ...LIVE_READ.env, ...env } };
     runGit(root, ["read-tree", before], options);
     runGit(root, ["update-index", "--refresh"], options);
@@ -634,7 +634,7 @@ function recoverableSource(root, original, prepared) {
     if (entry && !entry.isDirectory()) present.push(file);
     else if (old.has(file)) missing.push(file);
   }
-  const tree = withPrivateIndex(root, (env) => {
+  const tree = withPrivateIndex((env) => {
     const options = { ...LIVE_READ, env: { ...LIVE_READ.env, ...env } };
     runGit(root, ["read-tree", original], options);
     if (missing.length)

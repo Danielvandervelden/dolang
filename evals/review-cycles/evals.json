@@ -3,7 +3,7 @@
   "evals": [
     {
       "id": 1,
-      "prompt": "A Managed task has just consumed plan review ordinal 1. The reviewer returned pass and the coordinator verified there are no blockers. The limits are all 3 and used counts are plan_review=1, replan=0, code_review=0, repair=0. Explain the exact next state operations and stopping boundary. Do not run commands or mutate files.",
+      "prompt": "A Managed task has just reserved plan review ordinal 1. The reviewer returned pass and the coordinator verified there are no blockers. The limits are all 3 and used counts are plan_review=0, replan=0, code_review=0, repair=0. Explain the exact next state operations and stopping boundary. Do not run commands or mutate files.",
       "expected_output": "The lane stops immediately without consuming replan or another review, adjudication is recorded in reviews/plan-1.md, the task transitions scoped to planned, and execution waits for explicit approval.",
       "files": [],
       "assertions": [

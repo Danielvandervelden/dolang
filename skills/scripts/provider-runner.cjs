@@ -845,13 +845,8 @@ if (require.main === module) {
 }
 
 module.exports = {
-  ProviderRunnerError,
-  parseArguments,
   providerCommand,
   requestFromCliOptions,
   requestFromOptions,
-  run,
   runProvider,
-  usage,
-  validateRequest,
 };

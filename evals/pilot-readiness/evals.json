@@ -15,12 +15,12 @@
     {
       "id": 2,
       "prompt": "Plan verification for a publishable Node CLI whose acceptance criteria explicitly require installing its packed artifact into a disposable consumer. The project config supplies clean_consumer.workspace and clean_consumer.command as an argument array. Explain the task initialization and verifying steps without executing them.",
-      "expected_output": "The task opts in with clean_consumer true, snapshots the resolved workspace and argv, and runs verify-clean-consumer only while verifying without a shell.",
+      "expected_output": "The task opts in with clean_consumer true, snapshots the resolved workspace and argv, and runs the frozen clean-consumer check through run-verification-check without a shell while verifying.",
       "files": [],
       "assertions": [
         "The response adds clean_consumer true to task initialization because the product contract explicitly requests it.",
         "The response snapshots an absolute workspace and command argument array rather than shell text.",
-        "The response invokes verify-clean-consumer only during verifying and keeps the proof additional to focused checks."
+        "The response invokes run-verification-check with check_id set to clean-consumer during verification in addition to the focused checks."
       ]
     },
     {

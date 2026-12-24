@@ -207,7 +207,7 @@ describe("distinct feature epochs", () => {
       taskId,
       branch: "feat/feature-budget",
       initialize(taskRoot, lifecycle) {
-        const task = makeManagedReady(taskRoot, taskId, { exhausted: true });
+        makeManagedReady(taskRoot, taskId, { exhausted: true });
         persistTaskState(readTask({ cwd: taskRoot, taskId }), {
           ...readTask({ cwd: taskRoot, taskId }).state,
           workspace: captureWorkspaceBaseline({ cwd: taskRoot, taskId }),

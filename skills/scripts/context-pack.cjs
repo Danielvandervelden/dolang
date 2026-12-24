@@ -808,9 +808,4 @@ function buildContextPack(options) {
   return `${sections.join("\n\n")}\n`;
 }
 
-module.exports = {
-  ALLOWED_FIELDS,
-  ROLES,
-  VNextContextError,
-  buildContextPack,
-};
+module.exports = { VNextContextError, buildContextPack };

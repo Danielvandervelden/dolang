@@ -66,9 +66,6 @@ const BUILT_IN_CONFIG = Object.freeze({
     code_review: null,
     research: null,
   },
-  workflow: {
-    default_mode: "managed",
-  },
   provider_deadline_ms: BUILT_IN_PROVIDER_DEADLINE_MS,
   review_limits: {
     plan_review: BUILT_IN_REVIEW_LIMIT,
@@ -289,16 +286,6 @@ function validateResolvedConfig(config) {
         { role, value: effort, supported: SUPPORTED_REASONING_EFFORTS },
       );
     }
-  }
-
-  if (
-    !isPlainObject(config.workflow) ||
-    !["direct", "managed"].includes(config.workflow.default_mode)
-  ) {
-    throw new VNextConfigError(
-      "INVALID_WORKFLOW_CONFIG",
-      "workflow.default_mode must be direct or managed",
-    );
   }
 
   if (!isPlainObject(config.review_limits)) {
@@ -688,8 +675,8 @@ function resolveCoordination(config, coordinatingHost) {
 
 /**
  * Resolve vNext configuration in increasing priority: built-ins, user, project,
- * then command overrides. `models`, `providers`, and `review_limits` explicitly
- * deep-merge by key; every other top-level field replaces the lower-priority
+ * then command overrides. `effort`, `models`, `providers`, and `review_limits`
+ * deep-merge by key. Every other top-level field replaces the lower-priority
  * value.
  */
 function loadConfig(options = {}) {
@@ -812,19 +799,11 @@ function resolveAdminFeedbackConfig(options = {}) {
 }
 
 module.exports = {
-  BUILT_IN_CONFIG,
-  BUILT_IN_PROVIDER_DEADLINE_MS,
   SUPPORTED_BACKEND_PROTOCOL,
-  SUPPORTED_CONTRACT_PROTOCOLS,
-  BUILT_IN_REVIEW_LIMIT,
-  DEEP_MERGE_FIELDS,
   MAX_PROVIDER_DEADLINE_MS,
   MIN_PROVIDER_DEADLINE_MS,
-  REVIEW_LIMIT_KEYS,
   SUPPORTED_REASONING_EFFORTS,
   VNextConfigError,
-  applyLayer,
-  assertNoCredentials,
   loadConfig,
   resolveAdminFeedbackConfig,
   resolveCleanConsumer,
@@ -832,7 +811,4 @@ module.exports = {
   resolveProjectContext,
   selectRole,
   validateCoordinatingHost,
-  validateCleanConsumerConfig,
-  validateProjectContextConfig,
-  validateResolvedConfig,
 };
