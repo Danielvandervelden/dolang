@@ -36,6 +36,16 @@ const {
   readReviewScope,
 } = require("../workspace.cjs");
 
+function gitForProject(project) {
+  return (...args) => {
+    const result = spawnSync("git", ["-C", project, ...args], {
+      encoding: "utf8",
+    });
+    assert.equal(result.status, 0, result.stderr);
+    return result.stdout.trim();
+  };
+}
+
 describe("vNext kernel CLI", () => {
   let root;
 
@@ -733,13 +743,7 @@ describe("vNext kernel CLI", () => {
     );
     assert.equal(commit.status, 0, commit.stderr);
     const marker = path.join(root, "must-not-exist");
-    const git = (...args) => {
-      const result = spawnSync("git", ["-C", project, ...args], {
-        encoding: "utf8",
-      });
-      assert.equal(result.status, 0, result.stderr);
-      return result.stdout.trim();
-    };
+    const git = gitForProject(project);
     const mainHead = git("rev-parse", "HEAD");
     const mainTree = git("rev-parse", "HEAD^{tree}");
     git("clone", "--bare", project, path.join(root, "remote.git"));
@@ -858,13 +862,7 @@ describe("vNext kernel CLI", () => {
     const home = path.join(root, "home");
     fs.mkdirSync(path.join(project, ".do"), { recursive: true });
     fs.mkdirSync(home);
-    const git = (...args) => {
-      const result = spawnSync("git", ["-C", project, ...args], {
-        encoding: "utf8",
-      });
-      assert.equal(result.status, 0, result.stderr);
-      return result.stdout.trim();
-    };
+    const git = gitForProject(project);
     git("init", "-b", "main");
     git("config", "user.name", "Test User");
     git("config", "user.email", "test@example.com");
@@ -1062,13 +1060,7 @@ describe("vNext kernel CLI", () => {
     const home = path.join(root, "home");
     fs.mkdirSync(project);
     fs.mkdirSync(home);
-    const git = (...args) => {
-      const result = spawnSync("git", ["-C", project, ...args], {
-        encoding: "utf8",
-      });
-      assert.equal(result.status, 0, result.stderr);
-      return result.stdout.trim();
-    };
+    const git = gitForProject(project);
     git("init", "-b", "main");
     git("config", "user.name", "Test User");
     git("config", "user.email", "test@example.com");
@@ -1378,13 +1370,7 @@ describe("vNext kernel CLI", () => {
     assert.equal(state.reviews.repair.limit, 4);
     assert.equal(state.reviews.provider_retry.limit, 5);
 
-    const git = (...args) => {
-      const result = spawnSync("git", ["-C", project, ...args], {
-        encoding: "utf8",
-      });
-      assert.equal(result.status, 0, result.stderr);
-      return result.stdout.trim();
-    };
+    const git = gitForProject(project);
     const assertIntegrationConfig = () => {
       assert.deepEqual(run(taskRoot, "config"), run(project, "config"));
       for (const [role, model] of [

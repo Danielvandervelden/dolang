@@ -2895,11 +2895,10 @@ describe("benchmark-driven workflow adjustments", () => {
         const npmHome = path.join(root, "npm-home");
         fs.mkdirSync(npmHome);
         let child;
-        let started;
         let cleanupComplete = false;
         let captured = false;
         try {
-          started = startUatServer({
+          startUatServer({
             cwd: root,
             taskId: "uat-npm",
             command: [

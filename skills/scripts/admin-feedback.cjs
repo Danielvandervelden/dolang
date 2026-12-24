@@ -554,4 +554,4 @@ function main(argv = process.argv.slice(2), io = process) {
 }
 
 if (require.main === module) process.exitCode = main();
-module.exports = { COMMANDS, HELP, execute, installedVersion, main };
+module.exports = { execute, installedVersion };

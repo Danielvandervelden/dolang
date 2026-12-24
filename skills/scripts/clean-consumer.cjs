@@ -67,4 +67,4 @@ function runCleanConsumer(options, dependencies = {}) {
   };
 }
 
-module.exports = { CleanConsumerError, runCleanConsumer };
+module.exports = { runCleanConsumer };

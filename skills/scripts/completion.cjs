@@ -116,12 +116,6 @@ function authorizeHandoff(options) {
       "Handoff requires authorized: true from the user's explicit decision",
     );
   }
-  if (task.state.handoff.status !== "pending") {
-    throw new VNextTaskStateError(
-      "HANDOFF_ALREADY_RECORDED",
-      "This task already has a handoff record",
-    );
-  }
   const now = (options.now || (() => new Date().toISOString()))();
   const next = {
     ...task.state,
@@ -169,12 +163,6 @@ function deliverTask(options) {
     throw new VNextTaskStateError(
       "DELIVERY_AUTHORITY_REQUIRED",
       "Delivery requires authorized: true from a separate explicit user decision",
-    );
-  }
-  if (task.state.delivery.status !== "pending") {
-    throw new VNextTaskStateError(
-      "DELIVERY_ALREADY_RECORDED",
-      "This task already has current delivery evidence",
     );
   }
   const actions = normalizeDeliveryActions(options.applicableActions);
@@ -228,10 +216,8 @@ function deliverTask(options) {
 }
 
 module.exports = {
-  UAT_OUTCOMES,
   authorizeHandoff,
   deliverTask,
   persistCompletionState,
   recordUat,
-  updateResult,
 };

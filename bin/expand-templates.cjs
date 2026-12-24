@@ -23,18 +23,16 @@
  *   ...content...
  *   <<DO:ENDIF>>
  *
- *   <<DO:CLAUDE:some text>>     -> inline: expands to "some text" on claude,
- *                                  entire line removed on codex
- *   <<DO:CODEX:some text>>      -> inline: expands to "some text" on codex,
- *                                  entire line removed on claude
+ *   <<DO:CLAUDE:some text>>     -> expands to "some text" on claude
+ *   <<DO:CODEX:some text>>      -> expands to "some text" on codex
+ *
+ * On the other platform, only the marker disappears mid-line. A marker
+ * alone on a line removes the whole line.
  *
  * All {{...}} content passes through verbatim, unchanged.
  * Unknown <<DO:...>> markers throw an error (fail-fast).
  * Nested conditionals are supported via a stack parser.
  */
-
-const fs = require("fs");
-const path = require("path");
 
 const PLATFORMS = ["claude", "codex"];
 const HELP = `do-lang template expansion library
@@ -44,8 +42,8 @@ Usage:
   expand-templates.cjs -h
 
 This executable entry point documents the side-effect-free library boundary.
-Template expansion is invoked through the exported expandTemplate and expandFile
-functions by repository tooling; there is no mutating standalone command.
+Repository tooling calls the exported expandTemplate function.
+There is no mutating standalone command.
 `;
 
 const SUBSTITUTIONS = {
@@ -86,7 +84,7 @@ const T = {
  *   { type: 'IF',           platform: 'CLAUDE'|'CODEX' }
  *   { type: 'ENDIF'                       }
  *   { type: 'INLINE',       platform: 'CLAUDE'|'CODEX', text: string,
- *                            wholeLine: boolean, linePrefix: string, lineSuffix: string }
+ *                            wholeLine: boolean }
  *
  * Throws on any unrecognized <<DO:...>> marker.
  */
@@ -146,8 +144,6 @@ function tokenize(content) {
         const lineStart = content.lastIndexOf("\n", markerStart - 1) + 1;
         const rawLineEnd = content.indexOf("\n", markerEnd);
         const lineEnd = rawLineEnd === -1 ? content.length : rawLineEnd;
-        const lineContent = content.slice(lineStart, lineEnd);
-        const markerInLine = match[0]; // full "<<DO:...>>" string
         const beforeMarker = content.slice(lineStart, markerStart);
         const afterMarker = content.slice(markerEnd, lineEnd);
         const wholeLine =
@@ -158,14 +154,6 @@ function tokenize(content) {
           platform: platformTag,
           text: inlineText,
           wholeLine,
-          // Preserve text before/after marker for mid-line case
-          linePrefix: beforeMarker,
-          lineSuffix: afterMarker,
-          // Track where the line starts/ends for whole-line removal
-          lineStart,
-          lineEnd,
-          // The full marker string for reference
-          markerString: markerInLine,
         });
       } else {
         throw new Error(
@@ -204,33 +192,7 @@ function expandTokens(tokens, platform) {
     return stack.every((frame) => frame.active);
   }
 
-  // We'll build the output as an array of string chunks, then join.
-  // For whole-line INLINE markers we need to handle the newline carefully.
-  // Instead of building chunk arrays, we'll process tokens to a string.
-  let out = "";
-
-  // For whole-line INLINE removal we need to also remove the trailing newline.
-  // We track whether the last thing we emitted was a "line-removed" signal.
-  // Actually, let's handle this via a different approach: we'll re-process
-  // the original content with position tracking.
-
-  // Approach: build output segments in order.
-  // TEXT tokens are included verbatim (when active).
-  // INLINE whole-line: when non-matching, we must suppress not just the marker
-  //   but the whole line including its leading whitespace and trailing newline.
-  //   We handle this by trimming the TEXT token that ends right before the line,
-  //   but since tokenization already split at marker boundaries, we need to
-  //   reconstruct line handling here.
-
-  // Simpler approach: collect output parts; for whole-line non-matching INLINE,
-  // trim the trailing portion of the previous TEXT token (up to and including
-  // the last \n before the line) and skip the line's suffix + newline.
-  // We handle this via a "pending" mechanism.
-
-  // Let's redesign: use segment tracking.
-  // Each iteration produces either a string segment or a special "eat-eol" signal.
-
-  const parts = []; // Array<string | { eatEOL: true }>
+  const parts = [];
 
   for (let i = 0; i < tokens.length; i++) {
     const tok = tokens[i];
@@ -298,19 +260,12 @@ function expandTokens(tokens, platform) {
         const matching = tok.platform === platformUpper;
 
         if (matching) {
-          // Emit the text content of the inline marker.
-          // If it was a whole-line marker, we need to keep linePrefix and
-          // lineSuffix (which are whitespace around the marker on its line)
-          // but for whole-line case those are empty (we checked trim() === "").
-          // For mid-line case, the surrounding text is part of adjacent TEXT tokens.
+          // Adjacent TEXT tokens preserve the surrounding text.
           parts.push(tok.text);
         } else {
           // Non-matching platform: strip the marker.
           if (tok.wholeLine) {
-            // Strip entire line. The linePrefix (leading whitespace before the
-            // marker) is at the end of the previous TEXT token. We need to
-            // trim back the previous TEXT token to the last newline, and also
-            // eat the trailing newline of this line.
+            // Trim the preceding indentation and skip the following newline.
             parts.push({ eatLinePrefix: true, eatLeadingNewline: true });
           }
           // For mid-line non-whole-line: just don't push anything.
@@ -318,9 +273,6 @@ function expandTokens(tokens, platform) {
         }
         break;
       }
-
-      default:
-        throw new Error(`expand-templates: unknown token type ${tok.type}`);
     }
   }
 
@@ -400,20 +352,6 @@ function expandTemplate(content, platform) {
   return expandTokens(tokens, platform);
 }
 
-/**
- * Expand a template file and write the result to a destination path.
- *
- * @param {string} srcPath  - Path to the template file
- * @param {string} destPath - Path to write the expanded file
- * @param {'claude'|'codex'} platform
- */
-function expandFile(srcPath, destPath, platform) {
-  const content = fs.readFileSync(srcPath, "utf8");
-  const expanded = expandTemplate(content, platform);
-  fs.mkdirSync(path.dirname(destPath), { recursive: true });
-  fs.writeFileSync(destPath, expanded, "utf8");
-}
-
 function main(args, io = { stdout: process.stdout, stderr: process.stderr }) {
   if (
     args.length === 0 ||
@@ -430,4 +368,4 @@ if (require.main === module) {
   process.exitCode = main(process.argv.slice(2));
 }
 
-module.exports = { HELP, expandTemplate, expandFile, main };
+module.exports = { expandTemplate };

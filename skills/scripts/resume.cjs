@@ -172,11 +172,11 @@ function hasOrdinalReview(directory, kind, ordinal, epoch) {
   return hasReview(directory, identity.artifact);
 }
 
-function failContradiction(statePath, cause, details = {}) {
+function failContradiction(statePath, cause) {
   throw new VNextResumeError(
     "CONTRADICTORY_TASK_STATE",
     `${statePath}: ${cause}`,
-    { artifact: statePath, cause, ...details },
+    { artifact: statePath, cause },
   );
 }
 
@@ -284,13 +284,7 @@ function inspectTaskArtifacts(task) {
       `${state.status} requires a completed result.md`,
     );
   }
-  if (
-    state.mode === "direct" &&
-    (state.status === "planned" ||
-      ["plan_review", "replan", "code_review", "repair"].some(
-        (key) => state.reviews[key].used > 0,
-      ))
-  ) {
+  if (state.mode === "direct" && state.status === "planned") {
     failContradiction(
       statePath,
       "Direct tasks cannot have Managed approval or review state",
@@ -712,12 +706,8 @@ function deriveProjectResume(options) {
   return { kind: "project", id: options.projectId, ...project };
 }
 
-function listStateArtifacts(cwd, kind) {
-  const root = path.join(
-    path.resolve(cwd),
-    ".do",
-    kind === "task" ? "tasks" : "projects",
-  );
+function listStateArtifacts(cwd) {
+  const root = path.join(path.resolve(cwd), ".do", "projects");
   try {
     return fs
       .readdirSync(root, { withFileTypes: true })
@@ -745,7 +735,7 @@ function discover(options = {}) {
   const inventory = inventoryRepositoryTasks({ cwd });
   const artifacts = kinds.flatMap((kind) => {
     if (kind === "project") {
-      return listStateArtifacts(cwd, kind).map((entry) => ({ ...entry, kind }));
+      return listStateArtifacts(cwd).map((entry) => ({ ...entry, kind }));
     }
     const tasks = new Map();
     for (const { id, state_path, error } of inventory.artifacts) {
@@ -836,10 +826,8 @@ function discover(options = {}) {
 }
 
 module.exports = {
-  VNextResumeError,
   deriveProjectResume,
   deriveTaskResume,
   discover,
   readTaskPlan,
-  requireCanonicalPlan,
 };

@@ -44,7 +44,6 @@
   },
   "scripts": {
     "test": "node --test skills/scripts/__tests__/*.test.cjs",
-    "test:ci": "node --test skills/scripts/__tests__/*.test.cjs",
     "build:check": "node --check bin/install.cjs"
   },
   "devDependencies": {

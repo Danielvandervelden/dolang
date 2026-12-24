@@ -700,7 +700,7 @@ function finishVerification(options) {
     );
   }
   const epoch = task.state.verification.current;
-  if (!epoch || !["active", "completed"].includes(epoch.status)) {
+  if (!epoch) {
     fail("VERIFICATION_NOT_ACTIVE", "A current verification epoch is required");
   }
   if (Object.keys(epoch.outcomes).length !== epoch.checks.length) {
@@ -764,7 +764,6 @@ module.exports = {
   beginVerification,
   finishVerification,
   markVerificationNotApplicable,
-  normalizeChecks,
   restartVerification,
   runVerificationCheck,
 };

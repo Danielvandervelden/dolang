@@ -11,7 +11,6 @@ const { cancelItem } = require("../backlog.cjs");
 const {
   atomicWriteItem,
   itemById,
-  publicItem,
   resolveBacklogRoot,
   withLockedStore,
 } = require("../backlog-store.cjs");

@@ -489,27 +489,16 @@ function selectNextFromDerived(project) {
     );
   }
 
-  const taskStates = Object.fromEntries(
-    project.phases.flatMap((phase) =>
-      phase.tasks.map((task) => [task.task_id, task]),
-    ),
-  );
   for (const phase of project.phases) {
     for (const task of phase.tasks) {
       if (TERMINAL_TASK_STATUSES.has(task.status)) continue;
-      const unsatisfied = task.dependencies.filter(
-        (dependencyId) => taskStates[dependencyId].status !== "delivered",
-      );
-      if (unsatisfied.length > 0) {
+      if (task.unsatisfied_dependencies.length > 0) {
         throw new VNextProjectStateError(
           "UNSATISFIED_PROJECT_DEPENDENCY",
           `Task ${task.task_id} cannot proceed until every dependency is delivered`,
           {
             task_id: task.task_id,
-            unsatisfied: unsatisfied.map((taskId) => ({
-              task_id: taskId,
-              status: taskStates[taskId].status,
-            })),
+            unsatisfied: task.unsatisfied_dependencies,
           },
         );
       }
@@ -610,16 +599,12 @@ function abandonProject(options) {
 }
 
 module.exports = {
-  PROJECT_DOCUMENT_SCHEMA,
   PROJECT_STATE_SCHEMA,
-  VNextProjectStateError,
   abandonProject,
   completeProject,
   createProject,
   deriveProject,
-  normalizeDefinition,
   parseProjectState,
-  projectDirectory,
   readProject,
   resumeProject,
   selectNextTask,

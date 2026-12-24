@@ -488,7 +488,6 @@ function acquireTaskStateLock(directory, options = {}) {
   const ownerPath = path.join(lockPath, "owner.json");
   const nowMs = options.nowMs || (() => Date.now());
   const processAlive = options.processAlive || isProcessAlive;
-  const staleMs = options.staleMs || DEFAULT_STATE_LOCK_STALE_MS;
   const owner = {
     pid: process.pid,
     token: crypto.randomUUID(),
@@ -547,7 +546,7 @@ function acquireTaskStateLock(directory, options = {}) {
       );
     }
     const alive = processAlive(existing.pid);
-    const stale = nowMs() - acquiredMs >= staleMs;
+    const stale = nowMs() - acquiredMs >= DEFAULT_STATE_LOCK_STALE_MS;
     if (alive === false && stale && attempt === 0) {
       const recoveryPath = path.join(lockPath, "recovery.json");
       const tombstonePath = path.join(
@@ -3410,7 +3409,6 @@ function createTask(options) {
     provider_retry: 3,
   };
   if (
-    !reviewLimits ||
     typeof reviewLimits !== "object" ||
     [...REVIEW_BUDGET_KEYS, "provider_retry"].some(
       (key) =>
@@ -3600,16 +3598,14 @@ function readTask(options) {
   return { directory, state: validated };
 }
 
-function persistTaskState(task, state, options = {}) {
-  return withTaskRevision(
-    task,
-    (current) => writeLockedTaskState(current, state),
-    options.lockOptions,
+function persistTaskState(task, state) {
+  return withTaskRevision(task, (current) =>
+    writeLockedTaskState(current, state),
   );
 }
 
-function withTaskRevision(task, write, lockOptions) {
-  const lock = acquireTaskStateLock(task.directory, lockOptions);
+function withTaskRevision(task, write) {
+  const lock = acquireTaskStateLock(task.directory);
   try {
     const current = readTask({
       cwd: path.resolve(task.directory, "..", "..", ".."),
@@ -3838,7 +3834,7 @@ function validateAttemptClaim(task, role) {
     }
     throw new VNextTaskStateError(
       "ATTEMPT_NOT_APPLICABLE",
-      "Only Managed tasks own role attempts",
+      "Role attempts require a Managed task or a pending Direct code review",
     );
   }
   if (state.attempts.active) {
@@ -4085,7 +4081,7 @@ function cycleExhaustionState(task, budget, failure, resumeStatus, now) {
 function consumeReview(options) {
   const task = readTask(options);
   assertNoActiveAttempt(task.state);
-  const kind = options.kind || options.review;
+  const kind = options.kind;
   if (!REVIEW_LANES.has(kind)) {
     throw new VNextTaskStateError(
       "INVALID_REVIEW_KIND",
@@ -6318,12 +6314,6 @@ function blockForPlanningDecision(options) {
       "Only a planning or replan attempt may record a planning decision",
     );
   }
-  if (active.status !== "active") {
-    throw new VNextTaskStateError(
-      "ATTEMPT_TERMINATION_UNCONFIRMED",
-      "An uncertain writer cannot create a planning-decision blocker",
-    );
-  }
   const blocker = {
     type: "planning_decision",
     question: oneLine(options.question, "question"),
@@ -6482,17 +6472,11 @@ function measureTaskArtifacts(options) {
 }
 
 module.exports = {
-  ATTEMPT_ROLES,
   CONTRACT_EVIDENCE_SCHEMA,
-  DEFAULT_STATE_LOCK_STALE_MS,
   DELIVERY_ACTIONS,
   DELIVERY_RECEIPT_SCHEMA,
   GENERATION,
   MANAGED_REPAIR_INVALIDATION,
-  REVIEW_BUDGET_KEYS,
-  REVIEW_KEYS,
-  STATUS_TRANSITIONS,
-  TASK_STATE_SCHEMA,
   TASK_WORKTREE_ARCHIVE_MANIFEST_SCHEMA,
   TASK_WORKTREE_CLEANUP_SCHEMA,
   TASK_WORKTREE_LIFECYCLE_SCHEMA,
@@ -6536,7 +6520,6 @@ module.exports = {
   startManagedFeature,
   assertFeatureScopeInstalled,
   revisionArtifactIdentity,
-  taskDirectory,
   transitionTask,
   validateRefreshInvalidation,
   validateState,

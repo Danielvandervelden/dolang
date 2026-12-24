@@ -720,7 +720,7 @@ function stageImage(home, packageRoot, packageData, token, createdDirectories, s
     assertSlotAbsent(backup);
     fs.mkdirSync(stage);
     recordStage(stage, "root", basicIdentity(lstatOrNull(stage)));
-    roots.set(relativeRoot, { live, stage, backup, files: new Map() });
+    roots.set(relativeRoot, { live, stage, backup });
   }
 
   const claudeRoot = roots.get(".claude/commands/do");
@@ -790,7 +790,6 @@ function stageImage(home, packageRoot, packageData, token, createdDirectories, s
   }
   for (const item of sharedStages.values()) item.snapshot = snapshotPath(item.stage);
   staged.shared = sharedStages;
-  return staged;
 }
 
 function unownedContent(filePath, reason) {
@@ -818,6 +817,8 @@ function assertExpectedFile(filePath, digest) {
   }
 }
 
+// The first release dropping a shared path must add a package-owned retired-path
+// allowlist, hash-matched removal and a test for that upgrade.
 function validateCurrentManifest(value, home, allowedShared) {
   const keys = Object.keys(value || {}).sort();
   const expectedKeys = [
@@ -885,7 +886,7 @@ function validateCurrentManifest(value, home, allowedShared) {
     assertExpectedTree(path.join(home, root), expected, "Current tree does not match its ownership manifest");
   }
   for (const relative of owned) assertExpectedFile(path.join(home, relative), installed.get(relative));
-  return { installed, ownedShared: new Set(owned) };
+  return { ownedShared: new Set(owned) };
 }
 
 function classifyInstallation(home, staged) {
@@ -916,7 +917,7 @@ function classifyInstallation(home, staged) {
       throw unownedContent(filePath, hasManifest ? "Unowned managed path exists" : missingManifest);
     }
   }
-  return { kind: hasManifest ? "vnext" : "empty", manifestPath, priorOwnedShared };
+  return { kind: hasManifest ? "vnext" : "empty", manifestPath };
 }
 
 function snapshotPath(filePath) {
@@ -1208,25 +1209,19 @@ function stageManifest(classification, manifestBytes, token, staged) {
   return { live, stage, backup, bytes: manifestBytes, snapshot: snapshotPath(stage) };
 }
 
-function preflightBackupSlots(home, staged, classification, manifestItem, token) {
+function preflightBackupSlots(staged, manifestItem) {
   for (const root of staged.roots.values()) assertSlotAbsent(root.backup);
   for (const item of staged.shared.values()) assertSlotAbsent(item.backup);
   assertSlotAbsent(manifestItem.backup);
-  for (const relative of classification.priorOwnedShared) {
-    if (staged.shared.has(relative)) continue;
-    const live = path.join(home, relative);
-    assertSlotAbsent(stagePath(path.dirname(live), path.basename(live), "backup", token));
-  }
 }
 
 function commitTransaction(
   home,
   staged,
-  classification,
   manifestItem,
   token,
   destinationSnapshots,
-  beforeMutation,
+  installerLock,
   hooks,
 ) {
   const manifestLive = manifestItem.live;
@@ -1236,7 +1231,7 @@ function commitTransaction(
   const discards = [];
   let rolledBack = false;
   const rename = (from, to, expected, label) => {
-    beforeMutation({ from, to, label });
+    assertInstallerLockOwned(installerLock);
     atomicRenameNoReplace(from, to, expected, label, hooks, "forward");
     applied.push({ from, to, expected });
     if (hooks && typeof hooks.afterRename === "function") {
@@ -1293,15 +1288,10 @@ function commitTransaction(
       moveLiveToBackup(root.live, root.backup);
       installStage(root);
     }
-    const priorShared = new Set([...classification.priorOwnedShared, ...staged.shared.keys()]);
-    for (const relative of [...priorShared].sort()) {
-      const live = path.join(home, relative);
-      const desired = staged.shared.get(relative);
-      const backup = desired
-        ? desired.backup
-        : stagePath(path.dirname(live), path.basename(live), "backup", token);
-      moveLiveToBackup(live, backup);
-      if (desired) installStage(desired);
+    for (const relative of [...staged.shared.keys()].sort()) {
+      const item = staged.shared.get(relative);
+      moveLiveToBackup(item.live, item.backup);
+      installStage(item);
     }
     moveLiveToBackup(manifestLive, manifestItem.backup);
     installStage(manifestItem);
@@ -1312,11 +1302,6 @@ function commitTransaction(
     for (const [relative, item] of staged.shared) {
       assertExpectedFile(path.join(home, relative), sha256(item.bytes));
     }
-    for (const relative of classification.priorOwnedShared) {
-      if (!staged.shared.has(relative) && lstatOrNull(path.join(home, relative))) {
-        throw new InstallError("TRANSACTION_VALIDATION_FAILED", `Retired path remains: ${relative}`);
-      }
-    }
     if (!fs.readFileSync(manifestLive).equals(manifestItem.bytes)) {
       throw new InstallError("TRANSACTION_VALIDATION_FAILED", "Published manifest differs from stage");
     }
@@ -1326,9 +1311,6 @@ function commitTransaction(
   }
   return {
     prepareBackupCleanup() {
-      if (hooks && typeof hooks.beforeBackupCleanup === "function") {
-        hooks.beforeBackupCleanup({ backups: backups.map((backup) => backup.path) });
-      }
       try {
         for (const backup of backups) {
           rename(backup.path, backup.discard, backup.snapshot, "Backup slot");
@@ -1416,7 +1398,7 @@ function install(options, overrides = {}) {
     const manifest = buildInstallManifest(packageData.manifest.version, staged);
     const manifestBytes = Buffer.from(`${JSON.stringify(manifest, null, 2)}\n`);
     const manifestItem = stageManifest(classification, manifestBytes, token, staged);
-    preflightBackupSlots(home, staged, classification, manifestItem, token);
+    preflightBackupSlots(staged, manifestItem);
 
     if (overrides.hooks && typeof overrides.hooks.beforeRevalidate === "function") {
       overrides.hooks.beforeRevalidate({ home, packageRoot, classification, staged });
@@ -1436,22 +1418,15 @@ function install(options, overrides = {}) {
 
     revalidateSources(packageData.sources);
     revalidateDestinations(home, destinationSnapshots);
-    preflightBackupSlots(home, staged, classification, manifestItem, token);
+    preflightBackupSlots(staged, manifestItem);
 
-    const beforeMutation = (operation) => {
-      assertInstallerLockOwned(installerLock);
-      if (overrides.hooks && typeof overrides.hooks.beforeMutation === "function") {
-        overrides.hooks.beforeMutation(operation);
-      }
-    };
     transaction = commitTransaction(
       home,
       staged,
-      classification,
       manifestItem,
       token,
       destinationSnapshots,
-      beforeMutation,
+      installerLock,
       overrides.hooks,
     );
     transaction.prepareBackupCleanup();
@@ -1551,13 +1526,4 @@ function main(argv = process.argv.slice(2), io = process, overrides = {}) {
 
 if (require.main === module) process.exitCode = main();
 
-module.exports = {
-  HELP,
-  INSTALL_MANIFEST_SCHEMA,
-  PACKAGE_FILES,
-  SOURCE_FILES,
-  InstallError,
-  install,
-  main,
-  parseArgs,
-};
+module.exports = { install, main };

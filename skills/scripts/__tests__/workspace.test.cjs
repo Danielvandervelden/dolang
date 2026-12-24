@@ -3132,14 +3132,11 @@ if (args[2] === "noisy" || (args[2] === "diff" && args[3] === "--binary")) {
     assert.deepEqual(preview.blockers, []);
     assert.deepEqual(bytes(), original);
     const apply = { ...request, apply: preview.apply };
-    function refuses(code, blocker) {
+    function refuses(code) {
       const before = bytes();
       assert.throws(
         () => relocateTaskPaths({ cwd: root, request: apply }),
-        (error) =>
-          error.code === code &&
-          (!blocker ||
-            error.details.blockers.some((item) => item.code === blocker)),
+        (error) => error.code === code,
       );
       assert.deepEqual(bytes(), before);
     }

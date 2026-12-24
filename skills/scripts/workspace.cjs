@@ -1577,32 +1577,6 @@ function identityClaimsFromInvalidState(state) {
   return claims;
 }
 
-function taskOwnsRegistration(artifact, registration) {
-  if (artifact.status !== "readable" || artifact.location !== "live") {
-    return false;
-  }
-  const state = artifact.task.state;
-  const observed = registration.identity;
-  if (!observed) return false;
-  if (state.lifecycle) {
-    return (
-      state.cleanup?.status !== "completed" &&
-      state.lifecycle.task_root === observed.path &&
-      state.lifecycle.repository === observed.repository &&
-      state.lifecycle.git_dir === observed.git_dir &&
-      state.lifecycle.branch_ref === observed.branch_ref
-    );
-  }
-  if (TERMINAL_TASK_STATUSES.has(state.status) || !state.workspace)
-    return false;
-  return (
-    state.workspace.path === observed.path &&
-    state.workspace.repository === observed.repository &&
-    state.workspace.git_dir === observed.git_dir &&
-    state.workspace.branch_ref === observed.branch_ref
-  );
-}
-
 function lifecycleOwnsRegisteredWorkspace(inventory, lifecycle) {
   if (!lifecycle) return false;
   const observed = inventory.registrations.find(
@@ -1676,35 +1650,14 @@ function materialCreationEvidence(inventory, request) {
       }
       continue;
     }
-    const registration = inventory.registrations.find(
-      (candidate) => candidate.path === artifact.root,
-    );
-    if (registration && taskOwnsRegistration(artifact, registration)) {
-      const owned = state.lifecycle?.task_root || state.workspace?.path;
-      const branch = state.lifecycle?.branch_ref || state.workspace?.branch_ref;
-      if (owned === request.integrationRoot || owned === request.targetPath) {
-        blockers.push({
-          kind: "live_workspace_owner",
-          artifact: artifact.state_path,
-          task_id: state.task_id,
-          path: owned,
-        });
-      } else if (branch === request.branchRef) {
-        blockers.push({
-          kind: "live_branch_owner",
-          artifact: artifact.state_path,
-          task_id: state.task_id,
-          branch_ref: branch,
-        });
-      }
-    }
     const workspace = state.workspace;
     if (
-      !state.lifecycle &&
-      !TERMINAL_TASK_STATUSES.has(state.status) &&
-      workspace &&
-      [request.integrationRoot, request.targetPath].includes(workspace.path)
-    ) {
+      state.lifecycle ||
+      TERMINAL_TASK_STATUSES.has(state.status) ||
+      !workspace
+    )
+      continue;
+    if ([request.integrationRoot, request.targetPath].includes(workspace.path)) {
       const observed = inventory.registrations.find(
         (candidate) => candidate.path === workspace.path,
       )?.identity;
@@ -1726,6 +1679,24 @@ function materialCreationEvidence(inventory, request) {
           artifact: artifact.state_path,
           task_id: state.task_id,
           path: workspace.path,
+        });
+      }
+    } else if (workspace.branch_ref === request.branchRef) {
+      const observed = inventory.registrations.find(
+        (candidate) => candidate.path === artifact.root,
+      )?.identity;
+      if (
+        observed &&
+        workspace.path === observed.path &&
+        workspace.repository === observed.repository &&
+        workspace.git_dir === observed.git_dir &&
+        workspace.branch_ref === observed.branch_ref
+      ) {
+        blockers.push({
+          kind: "live_branch_owner",
+          artifact: artifact.state_path,
+          task_id: state.task_id,
+          branch_ref: workspace.branch_ref,
         });
       }
     }
@@ -1901,15 +1872,14 @@ function validateCompletedArchive(directory, expectedState = null, parsedTask) {
   return task;
 }
 
-function isCoordinationPath(root, relative, options = {}) {
+function isCoordinationPath(root, relative) {
   const parts = relative.split("/");
   if (parts[0] !== ".do") return false;
   if (parts[1] === "projects" && parts.length >= 4) {
     const projectId = parts[2];
     const projectDirectory = path.join(root, ".do", "projects", projectId);
     try {
-      const readProject =
-        options.readProject || require("./project-state.cjs").readProject;
+      const { readProject } = require("./project-state.cjs");
       readProject({ cwd: root, projectId });
       const entries = fs.readdirSync(projectDirectory).sort();
       return (
@@ -1935,7 +1905,7 @@ function isCoordinationPath(root, relative, options = {}) {
   return false;
 }
 
-function coordinationStatus(root, options = {}) {
+function coordinationStatus(root) {
   const status = runGit(
     root,
     ["status", "--porcelain=v2", "-z", "--untracked-files=all", "--", "."],
@@ -1943,9 +1913,7 @@ function coordinationStatus(root, options = {}) {
   );
   const kept = parsePorcelainV2Records(status).filter(
     (record) =>
-      !record.paths.every((filePath) =>
-        isCoordinationPath(root, filePath, options),
-      ),
+      !record.paths.every((filePath) => isCoordinationPath(root, filePath)),
   );
   return Buffer.concat(kept.map((record) => record.raw));
 }
@@ -2164,7 +2132,7 @@ function createTaskWorktree(options) {
       { collisions, diagnostics: inventory.diagnostics },
     );
   }
-  const beforeStatus = coordinationStatus(integration.path, options);
+  const beforeStatus = coordinationStatus(integration.path);
   if (beforeStatus.length > 0) {
     throw new VNextWorkspaceError(
       "INTEGRATION_WORKTREE_DIRTY",
@@ -2224,7 +2192,7 @@ function createTaskWorktree(options) {
       integration.path,
       integration.path,
     );
-    const afterStatus = coordinationStatus(integration.path, options);
+    const afterStatus = coordinationStatus(integration.path);
     if (
       afterIntegration.branch_ref !== integration.branch_ref ||
       afterIntegration.head !== integration.head ||
@@ -3073,12 +3041,7 @@ function restoreArchivedTask(options, located) {
   const state = archived.state;
   const cleanup = state.cleanup;
   const lifecycle = state.lifecycle;
-  if (
-    state.mode !== "managed" ||
-    state.status !== "delivered" ||
-    !cleanup ||
-    cleanup.status !== "completed"
-  ) {
+  if (state.mode !== "managed" || state.status !== "delivered") {
     throw new VNextWorkspaceError(
       "MANAGED_REOPEN_NOT_AVAILABLE",
       "Only a completed archive for delivered Managed work can be restored",
@@ -3382,7 +3345,7 @@ function taskPathspec(taskId) {
   return `.do/tasks/${taskId}`;
 }
 
-function withPrivateIndex(workspacePath, callback) {
+function withPrivateIndex(callback) {
   const temporary = fs.mkdtempSync(path.join(os.tmpdir(), "do-vnext-index-"));
   const indexPath = path.join(temporary, "index");
   const env = { GIT_INDEX_FILE: indexPath };
@@ -3402,7 +3365,7 @@ function removeTaskPath(workspacePath, taskId, options) {
 }
 
 function snapshotVisibleTree(workspacePath, taskId, options = {}) {
-  return withPrivateIndex(workspacePath, (indexEnv) => {
+  return withPrivateIndex((indexEnv) => {
     const gitOptions = { ...options, env: { ...options.env, ...indexEnv } };
     runGit(workspacePath, ["read-tree", options.seed || "HEAD"], gitOptions);
     runGit(workspacePath, ["add", "-A", "--", "."], gitOptions);
@@ -3944,7 +3907,7 @@ function verifyTaskContentInCommit(binding, task, commit) {
   }
   if (task.state.base_refreshes?.length) {
     const verification = task.state.verification.current;
-    const committedTree = withPrivateIndex(binding.path, (env) => {
+    const committedTree = withPrivateIndex((env) => {
       runGit(binding.path, ["read-tree", commit], { env });
       removeTaskPath(binding.path, task.state.task_id, { env });
       return runGit(binding.path, ["write-tree"], { env }).trim();
@@ -4682,8 +4645,8 @@ function queryGitHubOpenPrs(repository, spawnGh) {
   });
 }
 
-function queryGitHubPullRequest(repository, number, spawnGh = spawnSync) {
-  const result = spawnGh(
+function queryGitHubPullRequest(repository, number) {
+  const result = spawnSync(
     "gh",
     ["api", `repos/{owner}/{repo}/pulls/${number}`],
     {
@@ -4837,8 +4800,7 @@ function verifyDeliveryEvidence(options) {
       "get-url",
       target.remote,
     ]).trim();
-    const queryRemote = options.spawnGit || spawnSync;
-    const result = queryRemote(
+    const result = spawnSync(
       "git",
       [
         "-C",
@@ -4921,7 +4883,6 @@ function verifyDeliveryEvidence(options) {
     const pullRequest = (options.queryPullRequest || queryGitHubPullRequest)(
       binding.path,
       target.pull_request_number,
-      options.spawnGh || spawnSync,
     );
     if (
       !pullRequest ||
@@ -4953,10 +4914,7 @@ function verifyDeliveryEvidence(options) {
 }
 
 module.exports = {
-  BASELINE_SCHEMA,
   VNextWorkspaceError,
-  assertSafeGitState,
-  assertUniqueRegistration,
   captureRepairAnchor,
   writeExecutionClaim,
   captureReviewScope,
@@ -4964,21 +4922,15 @@ module.exports = {
   createSnapshotCommit,
   changedFiles,
   cleanupTaskWorktree,
-  coordinationStatus,
   createTaskWorktree,
   readInitProjectConfig,
-  deletePrivateRefIfExact,
   deliveryChangedFiles,
   exactRefTarget,
   gitPath,
   inspectWorkspace,
   inventoryRepositoryTasks,
-  materialCreationEvidence,
-  parseWorktreePaths,
-  parseWorktreeRegistrations,
   recoverTaskWorktreeCreate,
   relocateTaskPaths,
-  repositoryIdentity,
   reopenArchivedTaskWorktree,
   readReviewScope,
   recordBackendEvidence,

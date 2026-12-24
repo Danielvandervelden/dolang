@@ -183,7 +183,7 @@ function sortedUniqueIds(value, field) {
   return normalized;
 }
 
-function validateSource(value, field = "occurrence.source") {
+function validateSource(value, field) {
   if (!isPlainObject(value)) {
     throw new BacklogError("INVALID_ITEM", `${field} must be an object`);
   }
@@ -961,13 +961,6 @@ function acquireLock(authority, options = {}) {
       "lock timeout must be between 1 and 30000ms",
     );
   }
-  const staleMs = options.lockStaleMs ?? DEFAULT_LOCK_STALE_MS;
-  if (!Number.isSafeInteger(staleMs) || staleMs < 1) {
-    throw new BacklogError(
-      "INVALID_LOCK_STALE_WINDOW",
-      "lock stale window must be a positive safe integer",
-    );
-  }
   const lockPath = path.join(authority.root, "writer.lock");
   const deadline = Date.now() + timeoutMs;
   const nowMs = options.lockNowMs || (() => Date.now());
@@ -1017,7 +1010,7 @@ function acquireLock(authority, options = {}) {
       );
     }
     const alive = processAlive(existing.pid);
-    const stale = observedNow - acquiredMs >= staleMs;
+    const stale = observedNow - acquiredMs >= DEFAULT_LOCK_STALE_MS;
     if (alive === false && stale && !recovered) {
       const recoveryPath = path.join(lockPath, "recovery.json");
       const tombstonePath = path.join(
@@ -1045,7 +1038,7 @@ function acquireLock(authority, options = {}) {
           );
         }
         const recoveryStale =
-          observedNow - existingRecovery.acquiredMs >= staleMs;
+          observedNow - existingRecovery.acquiredMs >= DEFAULT_LOCK_STALE_MS;
         if (recoveryAlive === false && recoveryStale) {
           const unchanged = lstatOrNull(lockPath);
           if (!sameIdentity(stat, unchanged)) continue;
@@ -1196,7 +1189,6 @@ function recoverInterruptedResidue(authority, options) {
   const nowMs = options.lockNowMs || (() => Date.now());
   const processAlive = options.processAlive || isProcessAlive;
   const hostname = options.hostname || os.hostname();
-  const staleMs = options.lockStaleMs ?? DEFAULT_LOCK_STALE_MS;
   const hostIdentity = sha256(hostname).slice(0, 16);
   for (const entry of fs.readdirSync(authority.root, { withFileTypes: true })) {
     if (LOCK_TOMBSTONE_PATTERN.test(entry.name)) {
@@ -1270,7 +1262,7 @@ function recoverInterruptedResidue(authority, options) {
         { path: entryPath },
       );
     }
-    if (ageMs >= staleMs) {
+    if (ageMs >= DEFAULT_LOCK_STALE_MS) {
       let current;
       try {
         current = fs.lstatSync(entryPath);
@@ -1342,7 +1334,7 @@ function withLockedStore(options, callback) {
   try {
     recoverInterruptedResidue(authority, options);
     const store = loadStore(authority);
-    return callback({ authority, store, lock });
+    return callback({ authority, store });
   } finally {
     releaseLock(lock);
   }
@@ -1361,19 +1353,16 @@ function jaccard(left, right) {
   const a = new Set(left.split(" ").filter(Boolean));
   const b = new Set(right.split(" ").filter(Boolean));
   const union = new Set([...a, ...b]);
-  if (union.size === 0) return 1;
   let intersection = 0;
   for (const token of a) if (b.has(token)) intersection += 1;
   return intersection / union.size;
 }
 
-function findDuplicates(store, candidate, options = {}) {
+function findDuplicates(store, candidate) {
   const normalized = normalizeDuplicateText(candidate.title, candidate.problem);
-  const excluded = new Set(options.excludeIds || []);
   const exact = [];
   const near = [];
   for (const item of store.items) {
-    if (excluded.has(item.id)) continue;
     const itemNormalized = normalizeDuplicateText(item.title, item.problem);
     if (itemNormalized === normalized) {
       exact.push({ id: item.id, location: item.location, score: 1 });
@@ -1539,49 +1528,26 @@ function moveItem(authority, item, destination, replacement) {
   return target;
 }
 
-function storeDigest(store) {
-  return sha256(
-    stableJson(
-      store.items.map((item) => ({
-        id: item.id,
-        location: item.location,
-        sha256: item.sha256,
-      })),
-    ),
-  );
-}
-
 module.exports = {
-  DEFAULT_LOCK_STALE_MS,
-  DEFAULT_LOCK_TIMEOUT_MS,
-  ITEM_ID_PATTERN,
-  ITEM_KEYS,
   ITEM_SCHEMA,
   LOCK_SCHEMA,
   RECOVERY_SCHEMA,
-  NEAR_DUPLICATE_THRESHOLD,
   PRIORITIES,
-  RELATIONSHIP_KEYS,
   SEVERITIES,
-  STATUSES,
   TYPES,
   BacklogError,
   assertItemId,
   atomicWriteItem,
   findDuplicates,
   itemById,
-  loadStore,
   makeObservation,
   moveItem,
   nonEmptyText,
-  normalizeDuplicateText,
   parseItem,
   publicItem,
   renderItem,
   resolveBacklogRoot,
   sha256,
   stableJson,
-  storeDigest,
-  validateItem,
   withLockedStore,
 };

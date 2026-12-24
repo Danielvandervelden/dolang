@@ -25,9 +25,6 @@ function beginDirectReview(options) {
       "The one Direct implementation-review opportunity is not available",
     );
   }
-  if (task.state.attempts.active) {
-    throw new VNextTaskStateError("ATTEMPT_ACTIVE", "Finish the active attempt before Direct review");
-  }
   const cwd = options.cwd || process.cwd();
   const binding = verifyBoundWorkspace(cwd, task.state.workspace);
   const finalTree = snapshotVisibleTree(binding.path, task.state.task_id);

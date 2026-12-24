@@ -151,7 +151,7 @@ function parseArgs(argv) {
       usage(`Unknown option: ${option}`);
     }
     const value = argv[index + 1];
-    if (!value || value.startsWith("--") || value === "-h")
+    if (!value || value.startsWith("--"))
       usage(`Missing value for ${option}`);
     index += 1;
     if (option === "--cwd") options.cwd = path.resolve(value);
@@ -282,18 +282,14 @@ function addItem(options, request) {
   };
   renderItem(proposed);
   return withLockedStore(options, ({ authority, store }) => {
-    const prior = options.precondition?.({ authority, store, proposed });
+    const prior = options.precondition?.({ authority, store });
     if (prior) return prior;
     const candidates = findDuplicates(store, proposed);
     const resolution = request.resolution || null;
     if (!resolution) {
       return { mutated: false, decision_required: true, candidates };
     }
-    if (
-      !resolution ||
-      typeof resolution !== "object" ||
-      Array.isArray(resolution)
-    ) {
+    if (typeof resolution !== "object" || Array.isArray(resolution)) {
       usage("resolution must be an object");
     }
     if (resolution.action === "record_occurrence") {
@@ -346,7 +342,7 @@ function recordOccurrence(options, request) {
   const id = assertItemId(request.id);
   const occurrence = makeObservation(request.occurrence);
   return withLockedStore(options, ({ authority, store }) => {
-    const prior = options.precondition?.({ authority, store, occurrence });
+    const prior = options.precondition?.({ authority, store });
     if (prior) return prior;
     const item = itemById(store, id);
     const appended = appendOccurrence(item, occurrence, now(options));
@@ -623,17 +619,13 @@ function main(argv = process.argv.slice(2), io = process) {
 if (require.main === module) process.exitCode = main();
 
 module.exports = {
-  COMMANDS,
-  HELP,
   SUBCOMMAND_HELP,
   addItem,
   archiveItem,
   cancelItem,
   claimItem,
   completeItem,
-  execute,
   main,
-  parseArgs,
   recordOccurrence,
   releaseItem,
   reopenItem,
